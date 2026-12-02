@@ -51,8 +51,9 @@ export default function NavBar() {
             <a href="/agents">Meet the Agent Team</a>
             <a href="/security">Security</a>
             <a href="/piano">Piano Practice</a>
+            <a href="/math" onClick={guard("/math")}>Maths Practice</a>
             <a href="/crm" onClick={guard("/crm")}>Try Voice CRM</a>
-            <a href="/assistant" onClick={guard("/assistant")} className="nav-cta">
+            <a href="/assistant" className="nav-cta">
               Try Personal Assistant
             </a>
             {user ? (

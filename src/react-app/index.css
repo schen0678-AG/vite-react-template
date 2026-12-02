@@ -27,7 +27,10 @@
 .animate-pulse-ring { animation: pulseRing 1.5s ease-in-out infinite; }
 .animate-fade-in    { animation: fadeIn 0.2s ease-out; }
 
-*, *::before, *::after {
+/* Legacy reset. Unlayered, so it would beat Tailwind utilities — the
+   Agentlytics website (.pa) is excluded and relies on Tailwind's preflight. */
+/* :where() keeps the original (zero) specificity. */
+:where(*:not(.pa, .pa *)), :where(*:not(.pa, .pa *))::before, :where(*:not(.pa, .pa *))::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
@@ -68,12 +71,76 @@ body {
   min-height: auto;
 }
 
-a {
+a:where(:not(.pa *)) {
   text-decoration: none;
   color: inherit;
 }
+.pa a { text-decoration: none; }
 
-h1, h2, h3, h4 {
+h1:where(:not(.pa *)), h2:where(:not(.pa *)), h3:where(:not(.pa *)), h4:where(:not(.pa *)) {
   line-height: 1.2;
   font-weight: 700;
 }
+
+/* ── Agentlytics website (/assistant/*, /plans/*) ──────────────
+   Dark-first, neutral palette, one accent, one radius. Tokens are scoped to
+   .pa so they never touch the legacy pages' :root variables. */
+.pa {
+  --background: #141413;
+  --foreground: #ececea;
+  --card: #1b1b1a;
+  --muted: #232321;
+  --muted-foreground: #9a9a94;
+  --border: #2e2e2b;
+  --input: #34342f;
+  --accent: #6fb59f;
+  --accent-foreground: #0d1714;
+  --accent-soft: rgba(111, 181, 159, 0.14);
+  --warn: #d6a85c;
+  --warn-soft: rgba(214, 168, 92, 0.14);
+  --ring: #6fb59f;
+  --radius: 8px;
+  color-scheme: dark;
+}
+.pa.light {
+  --background: #f7f7f5;
+  --foreground: #1b1b1a;
+  --card: #ffffff;
+  --muted: #efefec;
+  --muted-foreground: #6b6b66;
+  --border: #e3e3de;
+  --input: #d6d6d0;
+  --accent: #2f6f5e;
+  --accent-foreground: #ffffff;
+  --accent-soft: rgba(47, 111, 94, 0.1);
+  --warn: #9a6a1c;
+  --warn-soft: rgba(154, 106, 28, 0.1);
+  --ring: #2f6f5e;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent-soft: var(--accent-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-ring: var(--ring);
+  --radius-pa: var(--radius);
+}
+
+.pa {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background: var(--background);
+  color: var(--foreground);
+  line-height: 1.5;
+  min-height: 100dvh;
+}
+.pa ::selection { background: var(--accent-soft); }

@@ -13,17 +13,28 @@
 	},
 	"dependencies": {
 		"@anthropic-ai/sdk": "^0.90.0",
+		"@cfworker/json-schema": "^4.1.7",
+		"@cloudflare/workers-oauth-provider": "^1.4.0",
+		"@modelcontextprotocol/sdk": "^1.32.2",
 		"@radix-ui/react-dialog": "^1.1.15",
 		"@tailwindcss/vite": "^4.3.0",
+		"class-variance-authority": "^0.7.1",
+		"clsx": "^2.1.1",
 		"hono": "4.11.1",
 		"jose": "^6.2.3",
 		"lucide-react": "^0.469.0",
 		"react": "19.2.1",
 		"react-dom": "19.2.1",
-		"tailwindcss": "^4.3.0"
+		"sonner": "^2.0.8",
+		"tailwind-merge": "^3.7.3",
+		"tailwindcss": "^4.3.0",
+		"wouter": "^3.13.0",
+		"yaml": "^2.9.1",
+		"zod": "^4.6.7"
 	},
 	"devDependencies": {
 		"@cloudflare/vite-plugin": "1.15.3",
+		"@cloudflare/vitest-plugin": "^1.10.1",
 		"@eslint/js": "9.39.1",
 		"@types/node": "24.10.1",
 		"@types/react": "19.2.7",
@@ -36,6 +47,7 @@
 		"typescript": "5.8.3",
 		"typescript-eslint": "8.48.0",
 		"vite": "^6.0.0",
+		"vitest": "^4.1.12",
 		"wrangler": "4.56.0"
 	},
 	"private": true,
@@ -46,7 +58,11 @@
 		"deploy": "wrangler deploy",
 		"dev": "vite",
 		"lint": "eslint .",
-		"preview": "npm run build && vite preview"
+		"preview": "npm run build && vite preview",
+		"test": "vitest run",
+		"pa:migrate:local": "wrangler d1 migrations apply agentlytics --local",
+		"pa:migrate:remote": "wrangler d1 migrations apply agentlytics --remote",
+		"pa:add-user": "node scripts/pa-add-user.mjs"
 	},
 	"type": "module"
 }

@@ -1,0 +1,370 @@
+// Website REST API for Agentlytics (phase 3), mounted at /api/pa. Auth is the
+// pa_sid session cookie (session.ts), not the /api/* Google ID token. Reads and
+// writes go through the same tool functions as MCP (tools.ts → queries/writes),
+// so validation is identical. An admin may view another user's data with the
+// X-PA-View-As header — read-only: any write while viewing is refused.
+
+import { Hono, type Context } from "hono";
+import { buildEml } from "./outbox";
+import { getContext, getDraft, getTree, listDrafts, parseRef } from "./queries";
+import { sessionUser } from "./session";
+import { ToolError, executeTool } from "./tools";
+import { WriteError, createNode } from "./writes";
+import { registerChatRoutes } from "./chat";
+
+export type PaVars = {
+  /** Whose data this request reads / writes (the viewed user when an admin views as). */
+  userId: string;
+  /** The signed-in user. */
+  actorId: string;
+  role: "admin" | "user";
+  viewingAs: string | null;
+};
+export type PaEnv = { Bindings: Env; Variables: PaVars };
+export type PaContext = Context<PaEnv>;
+
+export const VIEW_AS_HEADER = "X-PA-View-As";
+const ADMIN_NOTICE = "An admin can view your content (read-only).";
+const ONLINE_WINDOW_MS = 5 * 60 * 1000;
+
+export const TEMPLATES: Record<string, { label: string; projects: { title: string; summary: string }[] }> = {
+  work: {
+    label: "Work projects",
+    projects: [
+      { title: "Core work", summary: "Main deliverables and day-to-day responsibilities." },
+      { title: "Team and stakeholders", summary: "People, meetings and requests from others." },
+      { title: "Process improvements", summary: "Ideas to make the work faster or simpler." },
+      { title: "Learning", summary: "Skills, courses and reading." },
+    ],
+  },
+  startup: {
+    label: "Startup or side business",
+    projects: [
+      { title: "Product", summary: "What is being built and why." },
+      { title: "Customers and sales", summary: "Leads, customers and feedback." },
+      { title: "Marketing", summary: "Channels, content and campaigns." },
+      { title: "Operations and finance", summary: "Admin, suppliers, accounts and compliance." },
+    ],
+  },
+  personal: {
+    label: "Personal and family",
+    projects: [
+      { title: "Home", summary: "Repairs, upgrades and household admin." },
+      { title: "Family", summary: "Plans, school and activities." },
+      { title: "Health", summary: "Appointments, fitness and habits." },
+      { title: "Finances", summary: "Bills, savings and paperwork." },
+      { title: "Travel", summary: "Trips and bookings." },
+    ],
+  },
+  blank: { label: "Blank", projects: [] },
+};
+
+/* ── Helpers ───────────────────────────────────────────────── */
+
+function errorResponse(c: Context, err: unknown) {
+  if (err instanceof WriteError) {
+    const status = err.message.startsWith("Not found") || err.message.startsWith("No deleted") ? 404 : 400;
+    return c.json(err.errors ? { error: err.message, errors: err.errors } : { error: err.message }, status);
+  }
+  if (err instanceof ToolError) return c.json({ error: err.message }, 404);
+  throw err;
+}
+
+async function tool(c: PaContext, name: string, args: unknown = {}) {
+  try {
+    return c.json(await executeTool(c.env.PA_DB, c.get("userId"), name, args));
+  } catch (err) {
+    return errorResponse(c, err);
+  }
+}
+
+async function body(c: Context): Promise<Record<string, unknown>> {
+  const data = await c.req.json().catch(() => ({}));
+  return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
+}
+
+/** Path refs: "REQ-001" stays a code, "12" becomes a number (tools accept both). */
+function ref(raw: string): string | number {
+  return /^\d+$/.test(raw) ? Number(raw) : raw;
+}
+
+const flag = (v: string | undefined) => v === "1" || v === "true";
+
+function slug(email: string): string {
+  return (
+    email
+      .split("@")[0]
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "user"
+  );
+}
+
+/* ── App ───────────────────────────────────────────────────── */
+
+export function buildPaWeb() {
+  const web = new Hono<PaEnv>();
+
+  web.use("*", async (c, next) => {
+    const me = await sessionUser(c as unknown as Context<{ Bindings: Env }>);
+    if (!me) return c.json({ error: "Not signed in" }, 401);
+    c.set("actorId", me.id);
+    c.set("role", me.role === "admin" ? "admin" : "user");
+    c.set("userId", me.id);
+    c.set("viewingAs", null);
+    const viewAs = c.req.header(VIEW_AS_HEADER);
+    if (viewAs && viewAs !== me.id) {
+      if (me.role !== "admin") return c.json({ error: "Only an admin can view another user" }, 403);
+      const target = await c.env.PA_DB.prepare("SELECT id FROM users WHERE id = ?").bind(viewAs).first<{ id: string }>();
+      if (!target) return c.json({ error: `Not found: user ${viewAs}` }, 404);
+      if (c.req.method !== "GET") return c.json({ error: "Read-only while viewing another user" }, 403);
+      c.set("userId", target.id);
+      c.set("viewingAs", target.id);
+    }
+    await next();
+  });
+
+  const adminOnly = async (c: PaContext, next: () => Promise<void>) => {
+    if (c.get("role") !== "admin") return c.json({ error: "Admin only" }, 403);
+    await next();
+  };
+
+  /* Me + onboarding */
+
+  web.get("/me", async (c) => {
+    const db = c.env.PA_DB;
+    const [actor, viewed] = await Promise.all([
+      db.prepare("SELECT id, email, name, role, onboarded_at FROM users WHERE id = ?").bind(c.get("actorId")).first(),
+      c.get("viewingAs")
+        ? db.prepare("SELECT id, email, name FROM users WHERE id = ?").bind(c.get("viewingAs")).first()
+        : null,
+    ]);
+    return c.json({
+      user: actor,
+      onboarded: Boolean(actor?.onboarded_at),
+      viewing_as: viewed,
+      notice: ADMIN_NOTICE,
+      templates: Object.entries(TEMPLATES).map(([id, t]) => ({ id, label: t.label, projects: t.projects.map((p) => p.title) })),
+    });
+  });
+
+  web.post("/onboarding", async (c) => {
+    const db = c.env.PA_DB;
+    const userId = c.get("userId");
+    const { template } = await body(c);
+    const chosen = typeof template === "string" ? TEMPLATES[template] : undefined;
+    if (!chosen) return c.json({ error: "Validation failed", errors: [{ field: "template", reason: "unknown template" }] }, 400);
+    // Claim onboarding first so a double click can't create the projects twice.
+    const claimed = await db
+      .prepare("UPDATE users SET onboarded_at = datetime('now') WHERE id = ? AND onboarded_at IS NULL RETURNING id")
+      .bind(userId)
+      .first();
+    if (!claimed) return c.json({ error: "Already onboarded" }, 409);
+    await db.prepare("INSERT OR IGNORE INTO settings (user_id, writing_style) VALUES (?, '')").bind(userId).run();
+    const created: string[] = [];
+    for (const p of chosen.projects) {
+      const res = await createNode(db, userId, { type: "project", title: p.title, summary: p.summary });
+      created.push(String((res.node as { code?: unknown }).code));
+    }
+    return c.json({ created });
+  });
+
+  /* Read */
+
+  web.get("/context", async (c) => c.json(await getContext(c.env.PA_DB, c.get("userId"))));
+  web.get("/tree", async (c) =>
+    c.json(await getTree(c.env.PA_DB, c.get("userId"), { includeImplemented: flag(c.req.query("all")) })),
+  );
+  web.get("/search", (c) =>
+    tool(c, "search", {
+      text: c.req.query("q") ?? "",
+      type: c.req.query("type") || undefined,
+      include_closed: flag(c.req.query("include_closed")),
+    }),
+  );
+
+  /* Nodes */
+
+  web.get("/nodes/:ref", (c) => tool(c, "get_node", { id: ref(c.req.param("ref")) }));
+  web.post("/nodes", async (c) => tool(c, "create_node", await body(c)));
+  web.post("/nodes/merge", async (c) => tool(c, "merge_nodes", await body(c)));
+  web.patch("/nodes/:ref", async (c) => tool(c, "update_node", { ...(await body(c)), id: ref(c.req.param("ref")) }));
+  web.post("/nodes/:ref/move", async (c) =>
+    tool(c, "move_node", { id: ref(c.req.param("ref")), new_parent_id: (await body(c)).new_parent_id }),
+  );
+  web.delete("/nodes/:ref", (c) => tool(c, "delete_node", { id: ref(c.req.param("ref")) }));
+  web.post("/nodes/:ref/restore", (c) => tool(c, "restore_node", { id: ref(c.req.param("ref")) }));
+
+  /* Actions */
+
+  web.get("/actions", (c) =>
+    tool(c, "list_actions", {
+      project_id: c.req.query("project") || undefined,
+      include_done: flag(c.req.query("include_done")),
+    }),
+  );
+  web.get("/actions/:ref", async (c) => {
+    // get_node reads actions by ACT code only (a bare number means a node id).
+    const r = parseRef(c.req.param("ref"));
+    let code = c.req.param("ref");
+    if (r?.by === "id") {
+      const row = await c.env.PA_DB.prepare("SELECT code FROM actions WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
+        .bind(c.get("userId"), r.id)
+        .first<{ code: string }>();
+      if (!row) return c.json({ error: `Not found: action ${r.id}` }, 404);
+      code = row.code;
+    } else if (!/^ACT-/i.test(code)) {
+      return c.json({ error: `Not found: ${code}` }, 404);
+    }
+    return tool(c, "get_node", { id: code });
+  });
+  web.post("/actions", async (c) => tool(c, "create_action", await body(c)));
+  web.patch("/actions/:ref", async (c) => tool(c, "update_action", { ...(await body(c)), id: ref(c.req.param("ref")) }));
+  web.delete("/actions/:ref", (c) => tool(c, "delete_action", { id: ref(c.req.param("ref")) }));
+  web.post("/actions/:ref/restore", (c) => tool(c, "restore_action", { id: ref(c.req.param("ref")) }));
+
+  /* Contacts */
+
+  web.get("/contacts", (c) => tool(c, "get_contacts", { query: c.req.query("q"), group: c.req.query("group") }));
+  web.post("/contacts", async (c) => tool(c, "upsert_contact", await body(c)));
+  web.delete("/contacts/:id", (c) => tool(c, "delete_contact", { id: Number(c.req.param("id")) }));
+
+  /* Outbox */
+
+  web.get("/drafts", async (c) => {
+    const status = c.req.query("status") === "sent" ? "sent" : "ready";
+    return c.json(await listDrafts(c.env.PA_DB, c.get("userId"), status, { fullBody: true }));
+  });
+  web.get("/drafts/:file", async (c) => {
+    const file = c.req.param("file");
+    const eml = file.endsWith(".eml");
+    const id = Number(eml ? file.slice(0, -4) : file);
+    if (!Number.isInteger(id)) return c.json({ error: `Not found: draft ${file}` }, 404);
+    const draft = await getDraft(c.env.PA_DB, c.get("userId"), id);
+    if (!draft) return c.json({ error: `Not found: draft ${id}` }, 404);
+    if (!eml) return c.json(draft);
+    const name = (draft.subject || "draft").replace(/[^\w .,()-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "draft";
+    return new Response(buildEml(draft), {
+      headers: {
+        "Content-Type": "message/rfc822",
+        "Content-Disposition": `attachment; filename="${name}.eml"; filename*=UTF-8''${encodeURIComponent(name)}.eml`,
+        "Cache-Control": "no-store",
+      },
+    });
+  });
+  web.post("/drafts/:id/sent", (c) => tool(c, "mark_draft_sent", { id: Number(c.req.param("id")) }));
+  web.delete("/drafts/:id", (c) => tool(c, "delete_draft", { id: Number(c.req.param("id")) }));
+  web.post("/drafts/:id/restore", (c) => tool(c, "restore_draft", { id: Number(c.req.param("id")) }));
+
+  /* Plans (filled by plan-writer in phase 5) */
+
+  web.get("/plans/:code", async (c) => {
+    const code = c.req.param("code").toUpperCase();
+    const row = await c.env.PA_DB.prepare(
+      `SELECT n.code, n.title, p.md, p.html, p.updated_at
+       FROM nodes n LEFT JOIN plan_docs p ON p.node_id = n.id AND p.user_id = n.user_id AND p.deleted_at IS NULL
+       WHERE n.user_id = ? AND n.code = ? AND n.type = 'requirement' AND n.deleted_at IS NULL`,
+    )
+      .bind(c.get("userId"), code)
+      .first<{ code: string; title: string; md: string | null; html: string | null; updated_at: string | null }>();
+    if (!row) return c.json({ error: `Not found: ${code}` }, 404);
+    return c.json({
+      requirement: { code: row.code, title: row.title },
+      plan: row.html !== null ? { md: row.md, html: row.html, updated_at: row.updated_at } : null,
+    });
+  });
+
+  /* Settings */
+
+  web.get("/settings", async (c) => {
+    const row = await c.env.PA_DB.prepare("SELECT writing_style FROM settings WHERE user_id = ?")
+      .bind(c.get("userId"))
+      .first<{ writing_style: string }>();
+    return c.json({ writing_style: row?.writing_style ?? "" });
+  });
+  web.put("/settings", async (c) => {
+    const { writing_style } = await body(c);
+    if (typeof writing_style !== "string" || writing_style.length > 2000) {
+      return c.json(
+        { error: "Validation failed", errors: [{ field: "writing_style", reason: "text, max 2,000 characters" }] },
+        400,
+      );
+    }
+    await c.env.PA_DB.prepare(
+      `INSERT INTO settings (user_id, writing_style) VALUES (?, ?)
+       ON CONFLICT (user_id) DO UPDATE SET writing_style = excluded.writing_style`,
+    )
+      .bind(c.get("userId"), writing_style.trim())
+      .run();
+    return c.json({ writing_style: writing_style.trim() });
+  });
+
+  web.get("/agents", async (c) => {
+    const res = await c.env.PA_DB.prepare(
+      "SELECT id, name, target, description, enabled, last_seen FROM agents WHERE user_id = ? ORDER BY name",
+    )
+      .bind(c.get("userId"))
+      .all<{ last_seen: string | null; enabled: number }>();
+    const now = Date.now();
+    return c.json({
+      agents: res.results.map((a) => ({
+        ...a,
+        enabled: Boolean(a.enabled),
+        online: a.last_seen ? now - Date.parse(`${a.last_seen.replace(" ", "T")}Z`) < ONLINE_WINDOW_MS : false,
+      })),
+    });
+  });
+
+  /* Users (admin) */
+
+  web.get("/users", adminOnly, async (c) => {
+    const res = await c.env.PA_DB.prepare(
+      "SELECT id, email, name, role, created_at, onboarded_at FROM users ORDER BY role, name, id",
+    ).all();
+    return c.json({ users: res.results });
+  });
+  web.post("/users", adminOnly, async (c) => {
+    const db = c.env.PA_DB;
+    const { email, name, role } = await body(c);
+    const errors = [];
+    if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      errors.push({ field: "email", reason: "not a valid email address" });
+    }
+    if (role !== undefined && role !== "admin" && role !== "user") errors.push({ field: "role", reason: "admin or user" });
+    if (errors.length) return c.json({ error: "Validation failed", errors }, 400);
+    const addr = (email as string).trim();
+    const exists = await db.prepare("SELECT id FROM users WHERE lower(email) = lower(?)").bind(addr).first();
+    if (exists) return c.json({ error: `${addr} is already registered` }, 409);
+    const base = slug(addr);
+    const taken = new Set(
+      (
+        await db.prepare("SELECT id FROM users WHERE id = ? OR id LIKE ?").bind(base, `${base}-%`).all<{ id: string }>()
+      ).results.map((r) => r.id),
+    );
+    let id = base;
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    await db.batch([
+      db
+        .prepare("INSERT INTO users (id, email, name, role) VALUES (?, ?, ?, ?)")
+        .bind(id, addr, typeof name === "string" ? name.trim() : "", role ?? "user"),
+      db.prepare("INSERT OR IGNORE INTO settings (user_id, writing_style) VALUES (?, '')").bind(id),
+    ]);
+    return c.json({ user: await db.prepare("SELECT id, email, name, role FROM users WHERE id = ?").bind(id).first() });
+  });
+  web.patch("/users/:id", adminOnly, async (c) => {
+    const id = c.req.param("id");
+    const { role } = await body(c);
+    if (role !== "admin" && role !== "user") {
+      return c.json({ error: "Validation failed", errors: [{ field: "role", reason: "admin or user" }] }, 400);
+    }
+    if (id === c.get("actorId")) return c.json({ error: "You can't change your own role" }, 400);
+    const row = await c.env.PA_DB.prepare("UPDATE users SET role = ? WHERE id = ? RETURNING id, email, name, role")
+      .bind(role, id)
+      .first();
+    return row ? c.json({ user: row }) : c.json({ error: `Not found: user ${id}` }, 404);
+  });
+
+  registerChatRoutes(web);
+
+  return web;
+}

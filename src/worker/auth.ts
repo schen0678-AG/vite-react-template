@@ -25,6 +25,7 @@ export type AuthedVars = { user: GoogleUser };
 // Routes that should remain public (no Authorization header required).
 function isPublic(path: string): boolean {
   if (path === "/api/" || path === "/api") return true; // health probe
+  if (path.startsWith("/api/pa/")) return true; // Agentlytics website: own session-cookie auth (pa/web.ts)
   return false;
 }
 
@@ -40,6 +41,47 @@ function isEmailAllowed(email: string, allowedEmails: string | undefined): boole
   return list.some((entry) =>
     entry.startsWith("@") ? e.endsWith(entry) : e === entry,
   );
+}
+
+export type IdTokenCheck =
+  | { ok: true; user: GoogleUser }
+  | { ok: false; status: 401 | 403; error: string };
+
+/**
+ * Verify a Google ID token (signature, issuer, audience) and require a
+ * Google-verified email. Shared by the /api/* middleware and the PA OAuth
+ * callback (worker/pa/oauth.ts).
+ */
+export async function verifyGoogleIdToken(idToken: string, clientId: string): Promise<IdTokenCheck> {
+  let payload: JWTPayload;
+  try {
+    const verified = await jwtVerify(idToken, getJwks(), {
+      issuer: ISSUERS,
+      audience: clientId,
+    });
+    payload = verified.payload;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "invalid token";
+    return { ok: false, status: 401, error: `Auth failed: ${msg}` };
+  }
+
+  if (!payload.sub) return { ok: false, status: 401, error: "Token missing sub" };
+
+  // Require Google to have verified the email (otherwise anyone could claim
+  // someone else's address via a custom OIDC payload).
+  if ((payload as { email_verified?: boolean }).email_verified !== true) {
+    return { ok: false, status: 403, error: "Email not verified with Google" };
+  }
+
+  return {
+    ok: true,
+    user: {
+      sub: payload.sub,
+      email: (payload as { email?: string }).email ?? "",
+      name: (payload as { name?: string }).name ?? "",
+      picture: (payload as { picture?: string }).picture,
+    },
+  };
 }
 
 export function googleAuth(): MiddlewareHandler<{
@@ -64,41 +106,18 @@ export function googleAuth(): MiddlewareHandler<{
       return c.json({ error: "Missing bearer token" }, 401);
     }
 
-    let payload: JWTPayload;
-    try {
-      const verified = await jwtVerify(m[1], getJwks(), {
-        issuer: ISSUERS,
-        audience: clientId,
-      });
-      payload = verified.payload;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "invalid token";
-      return c.json({ error: `Auth failed: ${msg}` }, 401);
-    }
+    const checked = await verifyGoogleIdToken(m[1], clientId);
+    if (!checked.ok) return c.json({ error: checked.error }, checked.status);
+    const { user } = checked;
 
-    if (!payload.sub) return c.json({ error: "Token missing sub" }, 401);
-
-    const email = (payload as { email?: string }).email ?? "";
-    const emailVerified = (payload as { email_verified?: boolean }).email_verified === true;
-
-    // Require Google to have verified the email (otherwise anyone could claim
-    // someone else's address via a custom OIDC payload).
-    if (!emailVerified) {
-      return c.json({ error: "Email not verified with Google" }, 403);
-    }
-    if (!isEmailAllowed(email, c.env.ALLOWED_EMAILS)) {
+    if (!isEmailAllowed(user.email, c.env.ALLOWED_EMAILS)) {
       return c.json(
-        { error: `Account ${email} is not authorized to access this app.` },
+        { error: `Account ${user.email} is not authorized to access this app.` },
         403,
       );
     }
 
-    c.set("user", {
-      sub: payload.sub,
-      email,
-      name: (payload as { name?: string }).name ?? "",
-      picture: (payload as { picture?: string }).picture,
-    });
+    c.set("user", user);
     await next();
   };
 }

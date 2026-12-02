@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentlytics/schemas/project.schema.json",
+  "title": "project",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "context": {
+      "type": "array",
+      "items": { "$ref": "https://agentlytics/schemas/context.schema.json" }
+    },
+    "repo": { "type": "string", "description": "Code repository URL or path." }
+  }
+}
+

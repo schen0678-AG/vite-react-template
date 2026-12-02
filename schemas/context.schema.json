@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentlytics/schemas/context.schema.json",
+  "title": "context",
+  "description": "A distilled background point attached to a node. Max ~5 per node.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["point"],
+  "properties": {
+    "point": { "type": "string", "minLength": 1, "description": "The point itself, one or two sentences." },
+    "from": { "type": "string", "description": "Who or what it came from (person, meeting, email, seed)." },
+    "link": { "type": "string", "description": "Optional link to the source (a Gmail message link or a link Steven pasted)." }
+  }
+}
+

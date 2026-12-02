@@ -1,13 +1,29 @@
 import { Hono } from "hono";
 import Anthropic from "@anthropic-ai/sdk";
 import { googleAuth, type AuthedVars } from "./auth";
-import { loadState, runAssistantTurn } from "./assistant";
+import { registerOAuthRoutes, withOAuth } from "./pa/oauth";
+import { registerSessionRoutes } from "./pa/session";
+import { buildPaWeb } from "./pa/web";
+import { registerMathRoutes } from "./math";
 
 const app = new Hono<{ Bindings: Env; Variables: AuthedVars }>();
 
 // Verify Google ID tokens on every /api/* request (except the public health
 // probe — see worker/auth.ts). Protected handlers can read c.get("user").
 app.use("/api/*", googleAuth());
+
+// Maths Practice feature — all /api/math/* routes.
+registerMathRoutes(app);
+
+// Agentlytics PA — OAuth pages (/authorize, Google callback). /mcp itself is
+// served by the OAuth provider wrapper (see export below and worker/pa/oauth.ts);
+// both live outside /api/* so the Google ID-token middleware doesn't apply.
+registerOAuthRoutes(app);
+
+// Agentlytics website (phase 3): /pa/login → Google → session cookie, and the
+// REST API at /api/pa/* (cookie auth; googleAuth skips it — see worker/auth.ts).
+registerSessionRoutes(app);
+app.route("/api/pa", buildPaWeb());
 
 // SPA fallback: any non-/api path that doesn't match a route falls through to
 // the static asset handler, which serves index.html for unknown paths thanks
@@ -97,93 +113,6 @@ function stripWhisperHallucinations(raw: string): string {
   text = text.replace(/\s+/g, " ").trim();
   return text.length < 2 ? "" : text;
 }
-
-/* ── Personal Assistant: smart projects/features/todos agent ── */
-
-// One conversational turn. Loads current state, runs the Sonnet 4.6 tool loop,
-// returns the ops applied + the assistant's natural-language reply + new state.
-app.post("/api/assistant/turn", async (c) => {
-  const { text, language } = await c.req.json<{ text: string; language?: string }>();
-  const userId = c.get("user").sub;
-  try {
-    const result = await runAssistantTurn(c.env, userId, text, language || "en-US");
-    return c.json(result);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
-    const status = /too long|required/i.test(message) ? 400 : 500;
-    return c.json({ error: message }, status);
-  }
-});
-
-// Hydrate the UI on load / after manual edits.
-app.get("/api/assistant/state", async (c) => {
-  const userId = c.get("user").sub;
-  const state = await loadState(c.env.DB, userId);
-  return c.json(state);
-});
-
-// Manual edits from the UI (checkbox, trash icons). Authoritative side does
-// the row-level user_id check on every WHERE clause.
-app.patch("/api/assistant/todos/:id", async (c) => {
-  const userId = c.get("user").sub;
-  const id = Number(c.req.param("id"));
-  const patch = await c.req.json<{
-    status?: string;
-    due_at?: string | null;
-    action?: string;
-    target?: string;
-    notes?: string;
-  }>();
-  const allowedStatuses = new Set(["pending", "done", "cancelled"]);
-  const fields: string[] = [];
-  const values: (string | number | null)[] = [];
-  if (typeof patch.status === "string") {
-    if (!allowedStatuses.has(patch.status)) return c.json({ error: "invalid status" }, 400);
-    fields.push("status = ?"); values.push(patch.status);
-  }
-  if (patch.due_at === null || typeof patch.due_at === "string") {
-    fields.push("due_at = ?"); values.push(patch.due_at ?? null);
-  }
-  if (typeof patch.action === "string") { fields.push("action = ?"); values.push(patch.action); }
-  if (typeof patch.target === "string") { fields.push("target = ?"); values.push(patch.target); }
-  if (typeof patch.notes === "string")  { fields.push("notes = ?");  values.push(patch.notes); }
-  if (!fields.length) return c.json({ error: "no fields to update" }, 400);
-  fields.push("updated_at = datetime('now')");
-  const row = await c.env.DB.prepare(
-    `UPDATE todos SET ${fields.join(", ")} WHERE id = ? AND user_id = ? RETURNING *`
-  )
-    .bind(...values, id, userId)
-    .first();
-  if (!row) return c.json({ error: "not found" }, 404);
-  return c.json(row);
-});
-
-app.delete("/api/assistant/todos/:id", async (c) => {
-  const userId = c.get("user").sub;
-  const id = Number(c.req.param("id"));
-  const res = await c.env.DB.prepare("DELETE FROM todos WHERE id = ? AND user_id = ?")
-    .bind(id, userId)
-    .run();
-  return c.json({ ok: true, changes: res.meta.changes ?? 0 });
-});
-
-app.delete("/api/assistant/projects/:id", async (c) => {
-  const userId = c.get("user").sub;
-  const id = Number(c.req.param("id"));
-  const res = await c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?")
-    .bind(id, userId)
-    .run();
-  return c.json({ ok: true, changes: res.meta.changes ?? 0 });
-});
-
-app.delete("/api/assistant/features/:id", async (c) => {
-  const userId = c.get("user").sub;
-  const id = Number(c.req.param("id"));
-  const res = await c.env.DB.prepare("DELETE FROM features WHERE id = ? AND user_id = ?")
-    .bind(id, userId)
-    .run();
-  return c.json({ ok: true, changes: res.meta.changes ?? 0 });
-});
 
 /* ── CRM: Leads ──────────────────────────────────────────── */
 
@@ -670,4 +599,6 @@ interface ParsedContactPayload {
   notes?: string;
 }
 
-export default app;
+// OAuthProvider serves /token, /register and the .well-known metadata, checks
+// the bearer token on /mcp, and hands every other request to the Hono app.
+export default withOAuth(app);

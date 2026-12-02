@@ -15,7 +15,7 @@ export default function LandingPage() {
           <p className="hero-subtitle">We fuse autonomous AI agents with a unified data platform. Your systems feed the data. Our agents deliver the action.</p>
           <div className="hero-actions">
             <a href="#platform" className="btn-primary">See How It Works</a>
-            <a href="/assistant" onClick={guard("/assistant")} className="btn-secondary">Try the Assistant</a>
+            <a href="/assistant" className="btn-secondary">Try the Assistant</a>
             <a href="/crm" onClick={guard("/crm")} className="btn-secondary">Try Voice CRM</a>
           </div>
         </div>
@@ -55,7 +55,7 @@ export default function LandingPage() {
             <p>Book a call or try the live assistant &mdash; built on the same platform.</p>
             <div className="hero-actions">
               <a href="mailto:hello@agenlytics.ai" className="btn-primary">Get in Touch</a>
-              <a href="/assistant" onClick={guard("/assistant")} className="btn-secondary">Try the Assistant</a>
+              <a href="/assistant" className="btn-secondary">Try the Assistant</a>
             </div>
           </div>
         </div>

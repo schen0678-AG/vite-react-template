@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentlytics/schemas/action.schema.json",
+  "title": "action",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "notes": {
+      "type": "string"
+    },
+    "source_link": {
+      "type": "string"
+    },
+    "recipients": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Contact names or emails for a reply."
+    },
+    "trigger": {
+      "type": "string",
+      "description": "What should prompt this action (free text; no reminders are sent)."
+    }
+  }
+}

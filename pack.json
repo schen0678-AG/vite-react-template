@@ -1,0 +1,111 @@
+{
+  "title": "Year 8 — Measurement & Algebra Practice",
+  "subject": "Maths",
+  "grade": "Year 8",
+  "questions": [
+    {
+      "number": 1,
+      "topic": "Measurement",
+      "subtopic": "Composite area",
+      "difficulty": "medium",
+      "answer_type": "text",
+      "options": [],
+      "question_text": "A rectangular courtyard is 18 m by 12 m. A quarter-circle garden of radius 6 m is built in one corner. Find the remaining paved area. Give your answer in terms of π and also correct to 1 decimal place.",
+      "correct_answer": "216 − 9π m²  (≈ 187.7 m²)",
+      "worked_solution": "Nice one — the trick with 'remaining area' questions is: whole shape minus the bit taken away. First the whole courtyard: 18 × 12 = 216 m². The garden is a quarter of a circle, so its area is ¼ × π × r² = ¼ × π × 6² = ¼ × 36π = 9π m². Take it away: 216 − 9π m² — that is the exact answer 'in terms of π'. For the decimal, 9π ≈ 28.27, so 216 − 28.27 ≈ 187.7 m² (1 d.p.). Common slip: using the whole circle πr² instead of a quarter — always check what fraction of the circle you actually have.",
+      "hint": "Whole rectangle minus a quarter-circle. A quarter-circle is ¼ × π × r².",
+      "image": ""
+    },
+    {
+      "number": 2,
+      "topic": "Algebra",
+      "subtopic": "Perimeter word problems",
+      "difficulty": "easy",
+      "answer_type": "text",
+      "options": [],
+      "question_text": "A rectangle has perimeter 74 cm. Its length is 7 cm more than twice its width. Find the rectangle's dimensions and area.",
+      "correct_answer": "width 10 cm, length 27 cm, area 270 cm²",
+      "worked_solution": "Let's turn the words into algebra. Call the width w. 'Length is 7 cm more than twice the width' means length = 2w + 7. Perimeter of a rectangle is 2(length + width), and that equals 74, so length + width = 37. Substitute: (2w + 7) + w = 37, which gives 3w + 7 = 37, so 3w = 30 and w = 10 cm. Then length = 2(10) + 7 = 27 cm, and area = 27 × 10 = 270 cm². Quick check: 2(27 + 10) = 74 ✓. Common mistake: forgetting to halve the perimeter first — dividing 74 by 2 to get 37 makes the equation much simpler.",
+      "hint": "Let width = w, so length = 2w + 7. Perimeter 74 means length + width = 37.",
+      "image": ""
+    },
+    {
+      "number": 3,
+      "topic": "Measurement",
+      "subtopic": "Surface area and cost",
+      "difficulty": "medium",
+      "answer_type": "text",
+      "options": [],
+      "question_text": "A closed rectangular storage box measures 1.2 m x 0.75 m x 0.6 m. It is painted on the outside with two coats. One litre covers 8 m² per coat and paint costs $31.50 per litre. Find the minimum whole number of litres needed and the total cost.",
+      "correct_answer": "2 litres, total cost $63.00",
+      "worked_solution": "A closed box has 6 faces, so surface area = 2(lw + lh + wh). Here that is 2(1.2×0.75 + 1.2×0.6 + 0.75×0.6) = 2(0.9 + 0.72 + 0.45) = 2 × 2.07 = 4.14 m². It gets two coats, so the paint must cover 2 × 4.14 = 8.28 m². Each litre covers 8 m², so you need 8.28 ÷ 8 = 1.035 litres — but you can only buy whole litres, so round UP to 2 litres. Cost = 2 × $31.50 = $63.00. Common mistake: rounding 1.035 down to 1 litre — you would run out of paint, so for 'how many do I need to buy' always round up.",
+      "hint": "Surface area of a closed box = 2(lw + lh + wh). It is two coats, and you round litres UP.",
+      "image": ""
+    },
+    {
+      "number": 4,
+      "topic": "Measurement",
+      "subtopic": "Volume and unit conversion",
+      "difficulty": "medium",
+      "answer_type": "numeric",
+      "options": [],
+      "question_text": "A cylindrical water tank has internal radius 0.85 m and height 1.6 m. It is 72% full. How many litres of water does it contain? Use π = 3.142 and round to the nearest 10 L.",
+      "correct_answer": "2620",
+      "worked_solution": "For a cylinder, volume = π × r² × height. Using π = 3.142, r = 0.85 m and h = 1.6 m: V = 3.142 × 0.85² × 1.6 = 3.142 × 0.7225 × 1.6 ≈ 3.6322 m³ — that is the full tank. It is only 72% full, so multiply by 0.72: 3.6322 × 0.72 ≈ 2.6151 m³. Now convert to litres: 1 m³ = 1000 L, so 2.6151 m³ = 2615.1 L. Rounded to the nearest 10 L, that is 2620 L. Common mistakes: only multiplying r once (remember r² = r × r), and forgetting that 1 m³ is 1000 L, not 100.",
+      "hint": "Volume of a cylinder = π r² h. Find the full tank, take 72%, then use 1 m³ = 1000 L.",
+      "image": ""
+    },
+    {
+      "number": 5,
+      "topic": "Measurement",
+      "subtopic": "Scale drawings and area",
+      "difficulty": "hard",
+      "answer_type": "numeric",
+      "options": [],
+      "question_text": "On a plan with scale 1 : 250, a rectangular playground measures 7.6 cm by 4.3 cm. A 1.5 m-wide path is built all the way around the outside. Find the actual area of the path in square metres.",
+      "correct_answer": "98.25",
+      "worked_solution": "Scale 1 : 250 means every 1 cm on the plan is 250 cm in real life, and 250 cm = 2.5 m. So the playground is really 7.6 × 2.5 = 19 m by 4.3 × 2.5 = 10.75 m. The path goes all the way around the outside, adding 1.5 m to each side — that is 1.5 m on the left AND right, so add 2 × 1.5 = 3 m to each dimension. The big outer rectangle is (19 + 3) × (10.75 + 3) = 22 × 13.75 = 302.5 m². The path is the outer rectangle minus the playground: 302.5 − (19 × 10.75) = 302.5 − 204.25 = 98.25 m². Common mistake: adding 1.5 m only once — a border adds its width to both sides, so it is 3 m per dimension.",
+      "hint": "First convert: 1 cm = 2.5 m. A border 1.5 m wide adds 3 m to each side; path = big rectangle − playground.",
+      "image": ""
+    },
+    {
+      "number": 6,
+      "topic": "Algebra",
+      "subtopic": "Trapezium area equations",
+      "difficulty": "hard",
+      "answer_type": "text",
+      "options": [],
+      "question_text": "A trapezium has parallel sides (3x + 2) cm and (5x - 4) cm, height 9 cm, and area 225 cm². Find x and the lengths of the parallel sides.",
+      "correct_answer": "x = 6.5; parallel sides 21.5 cm and 28.5 cm",
+      "worked_solution": "Area of a trapezium is ½ × (sum of the parallel sides) × height. So ½ × ((3x + 2) + (5x − 4)) × 9 = 225. Add the sides first: (3x + 2) + (5x − 4) = 8x − 2. Now ½ × (8x − 2) × 9 = 225. Multiply both sides by 2: (8x − 2) × 9 = 450, then divide by 9: 8x − 2 = 50, so 8x = 52 and x = 6.5. Put x back in: 3(6.5) + 2 = 21.5 cm and 5(6.5) − 4 = 28.5 cm. Check: ½ × (21.5 + 28.5) × 9 = ½ × 50 × 9 = 225 ✓. Common mistake: forgetting the ½ in the trapezium formula.",
+      "hint": "Use Area = ½(a + b)h. Add the two side expressions first, then solve for x.",
+      "image": ""
+    },
+    {
+      "number": 7,
+      "topic": "Geometry",
+      "subtopic": "Pythagoras' theorem",
+      "difficulty": "medium",
+      "answer_type": "text",
+      "options": [],
+      "question_text": "A rectangular screen is 1.44 m wide and has diagonal length 1.80 m. Find its height. Then calculate its area, correct to 2 decimal places.",
+      "correct_answer": "height 1.08 m, area 1.56 m²",
+      "worked_solution": "The width, height and diagonal make a right-angled triangle, so use Pythagoras: height² + width² = diagonal². That is h² + 1.44² = 1.80². Work out the squares: 1.80² = 3.24 and 1.44² = 2.0736, so h² = 3.24 − 2.0736 = 1.1664. Take the square root: h = √1.1664 = 1.08 m. Then area = width × height = 1.44 × 1.08 = 1.5552, which rounds to 1.56 m² (2 d.p.). Common mistake: adding instead of subtracting — the diagonal is the longest side (the hypotenuse), so you subtract to find a shorter side.",
+      "hint": "The diagonal is the hypotenuse: height² = diagonal² − width². Then area = width × height.",
+      "image": ""
+    },
+    {
+      "number": 8,
+      "topic": "Measurement",
+      "subtopic": "Multi-step capacity",
+      "difficulty": "hard",
+      "answer_type": "numeric",
+      "options": [],
+      "question_text": "A fish tank is 80 cm long, 35 cm wide and 45 cm high. Gravel fills the bottom to a depth of 6 cm and decorations displace 18 L. Water is added until it is 4 cm below the top. How many litres of water are in the tank?",
+      "correct_answer": "80",
+      "worked_solution": "Let's build the water space step by step. The water level is 4 cm below the top, so it reaches 45 − 4 = 41 cm from the bottom. Imagine the whole box filled to 41 cm: 80 × 35 × 41 = 114 800 cm³ = 114.8 L. But two things take up room that water cannot: the gravel on the bottom is 80 × 35 × 6 = 16 800 cm³ = 16.8 L, and the decorations displace 18 L. Subtract both: 114.8 − 16.8 − 18 = 80 L of water. Handy conversion: 1000 cm³ = 1 litre. Common mistake: using the full 41 cm without removing the 6 cm of gravel underneath — always take out anything the water has to flow around.",
+      "hint": "Fill to 41 cm (4 below the top), then subtract the gravel volume and the 18 L of decorations. 1000 cm³ = 1 L.",
+      "image": ""
+    }
+  ]
+}
