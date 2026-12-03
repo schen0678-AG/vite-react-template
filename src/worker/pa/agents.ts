@@ -9,7 +9,8 @@ import { parse } from "yaml";
 import { z } from "zod";
 import { getNode, parseRef } from "./queries";
 import { PA_TOOLS, ToolError, type PaTool } from "./tools";
-import { WriteError } from "./writes";
+import { TIDY_QUIET_MINUTES, contentHash, refreshContentHash, type Hashable } from "./tidy";
+import { WriteError, createNode, moveNode, updateNode } from "./writes";
 import { handleMcp } from "./mcp";
 
 export const AGENT_TOKEN_PREFIX = "agt_";
@@ -34,6 +35,14 @@ export const AGENT_PA_TOOLS = new Set([
   "list_drafts",
   "get_draft",
 ]);
+
+/**
+ * req-tidier rewrites only through tidy_node / split_requirement, which keep
+ * the content hashes right (a plain update_node would re-queue its own output),
+ * so it gets the read tools only.
+ */
+export const TIDIER = "req-tidier";
+const TIDIER_PA_TOOLS = new Set(["get_instructions", "get_context", "search", "get_node"]);
 
 export interface AgentCaller {
   agentId: number;
@@ -97,7 +106,28 @@ const oneLine = (text: string) => text.trim().split(/\r?\n/)[0].slice(0, MAX_ERR
 
 type Row = Record<string, unknown>;
 
+// A requirement is due for req-tidier when it or one of its live features was
+// edited since its last tidy (content_hash IS NOT tidied_hash), nothing in the
+// group changed for TIDY_QUIET_MINUTES (Steven may still be typing), it isn't
+// implemented and its project isn't parked. Rows from before 0006 have both
+// hashes NULL and count as tidied.
+const TIDY_DUE = `
+  SELECT 'node' AS kind, r.id, r.code, r.type, r.title, r.summary FROM nodes r
+  JOIN nodes p ON p.id = r.parent_id AND p.user_id = r.user_id
+  WHERE r.user_id = ?1 AND r.type = 'requirement' AND r.deleted_at IS NULL AND r.status != 'implemented'
+    AND p.deleted_at IS NULL AND p.status != 'parked'
+    AND (r.content_hash IS NOT r.tidied_hash OR EXISTS (
+          SELECT 1 FROM nodes f WHERE f.user_id = r.user_id AND f.parent_id = r.id AND f.deleted_at IS NULL
+            AND f.status != 'implemented' AND f.content_hash IS NOT f.tidied_hash))
+    AND max(r.updated_at, COALESCE((SELECT max(f.updated_at) FROM nodes f
+          WHERE f.user_id = r.user_id AND f.parent_id = r.id AND f.deleted_at IS NULL), r.updated_at))
+        <= datetime('now', '-${TIDY_QUIET_MINUTES} minutes')
+  ORDER BY r.updated_at, r.id`;
+
 async function myTasks(db: D1Database, caller: AgentCaller) {
+  if (caller.name === TIDIER) {
+    return (await db.prepare(TIDY_DUE).bind(caller.userId).all()).results;
+  }
   const [nodes, actions] = await db.batch([
     db
       .prepare(
@@ -121,6 +151,7 @@ async function myTasks(db: D1Database, caller: AgentCaller) {
 async function findTask(db: D1Database, caller: AgentCaller, id: string | number) {
   const ref = parseRef(id);
   if (!ref) throw new ToolError(`Not found: ${id}`);
+  if (caller.name === TIDIER) return findTidyNode(db, caller, id);
   const table = ref.by === "code" && ref.code.startsWith("ACT-") ? "actions" : "nodes";
   const rows =
     ref.by === "id"
@@ -148,6 +179,21 @@ async function findTask(db: D1Database, caller: AgentCaller, id: string | number
     throw new ToolError(rows.length ? `Ambiguous id ${id} — pass the code` : `Not a task of ${caller.name}: ${id}`);
   }
   return rows[0] as { t: "nodes" | "actions"; id: number; code: string };
+}
+
+/** req-tidier's tasks are found by content, not by agent: any live requirement or feature of its owner. */
+async function findTidyNode(db: D1Database, caller: AgentCaller, id: string | number) {
+  const ref = parseRef(id)!;
+  const row = await db
+    .prepare(
+      `SELECT 'nodes' AS t, id, code, type, parent_id FROM nodes
+       WHERE user_id = ? AND ${ref.by === "id" ? "id" : "code"} = ? AND deleted_at IS NULL
+         AND type IN ('requirement', 'feature')`,
+    )
+    .bind(caller.userId, ref.by === "id" ? ref.id : ref.code)
+    .first<{ t: "nodes"; id: number; code: string; type: string; parent_id: number }>();
+  if (!row) throw new ToolError(`Not a requirement or feature: ${id}`);
+  return row;
 }
 
 function yamlOf(text: unknown): Record<string, unknown> {
@@ -190,7 +236,8 @@ async function taskContext(db: D1Database, caller: AgentCaller, id: string | num
       .first<Row>();
     if (!n) break;
     const { detail_yaml, parent_id, ...rest } = n;
-    ancestors.push({ ...rest, context: yamlOf(detail_yaml).context ?? [] });
+    const detail = yamlOf(detail_yaml);
+    ancestors.push({ ...rest, context: detail.context ?? [], ...(n.type === "project" ? { repo: detail.repo ?? null } : {}) });
     nextId = parent_id as number | null;
   }
 
@@ -212,8 +259,29 @@ async function taskContext(db: D1Database, caller: AgentCaller, id: string | num
     .bind(caller.userId)
     .first<{ writing_style: string }>();
 
+  // A requirement's features in full (siblings for req-tidier, plan content for plan-writer).
+  let features: Row[] | undefined;
+  if (record.type === "requirement") {
+    features = (
+      await db
+        .prepare(
+          `SELECT id, code, title, summary, status, impl, detail_yaml, updated_at FROM nodes
+           WHERE user_id = ? AND parent_id = ? AND type = 'feature' AND deleted_at IS NULL
+           ORDER BY sort_order, id`,
+        )
+        .bind(caller.userId, record.id)
+        .all<Row>()
+    ).results;
+  }
+  // The hash tidy_node expects: the content as read now.
+  if (caller.name === TIDIER) {
+    record.hash = await contentHash(record as unknown as Hashable);
+    for (const f of features ?? []) f.hash = await contentHash({ ...(f as unknown as Hashable), type: "feature" });
+  }
+
   return {
     record,
+    ...(features ? { features } : {}),
     ancestors,
     attachments: record.attachments ?? [],
     contacts,
@@ -271,6 +339,7 @@ export function agentTools(caller: AgentCaller): PaTool[] {
       annotations: WRITE,
       run: async (db, _userId, { id, result, status }) => {
         const task = await findTask(db, caller, id);
+        if (caller.name === TIDIER) return completeTidy(db, caller, task as Awaited<ReturnType<typeof findTidyNode>>, result, status);
         await db
           .prepare(
             `UPDATE ${task.t} SET agent_status = ?, last_error = ?, updated_at = datetime('now')
@@ -306,8 +375,144 @@ export function agentTools(caller: AgentCaller): PaTool[] {
   ];
 }
 
+/* ── req-tidier ─────────────────────────────────────────────── */
+
+const isQuiet = `updated_at <= datetime('now', '-${TIDY_QUIET_MINUTES} minutes')`;
+
+/**
+ * Ends a tidy run. done: nodes left untouched that are still quiet are marked
+ * tidied (so a skipped node can't re-queue every minute), while anything Steven
+ * edited during the run stays due. failed: the whole group is marked tidied so
+ * there is no automatic retry until the next edit, and the reason shows on the
+ * requirement as "req-tidier failed: …".
+ */
+async function completeTidy(
+  db: D1Database,
+  caller: AgentCaller,
+  task: { id: number; type: string; parent_id: number },
+  result: string,
+  status: "done" | "failed",
+) {
+  // A feature's task belongs to its requirement.
+  const reqId = task.type === "feature" ? task.parent_id : task.id;
+  const group = (
+    await db
+      .prepare(
+        `SELECT id FROM nodes WHERE user_id = ?1 AND deleted_at IS NULL
+           AND (id = ?2 OR (parent_id = ?2 AND type = 'feature'))${status === "done" ? ` AND ${isQuiet}` : ""}`,
+      )
+      .bind(caller.userId, reqId)
+      .all<{ id: number }>()
+  ).results;
+  for (const n of group) await refreshContentHash(db, caller.userId, n.id, { markTidied: true });
+  if (status === "failed") {
+    await db
+      .prepare("UPDATE nodes SET agent = ?, agent_status = 'failed', last_error = ? WHERE user_id = ? AND id = ?")
+      .bind(TIDIER, oneLine(result) || "failed", caller.userId, reqId)
+      .run();
+  } else {
+    await db
+      .prepare("UPDATE nodes SET agent = NULL, agent_status = NULL, last_error = NULL WHERE user_id = ? AND id = ? AND agent = ?")
+      .bind(caller.userId, reqId, TIDIER)
+      .run();
+  }
+  const code = await db.prepare("SELECT code FROM nodes WHERE id = ?").bind(reqId).first<{ code: string }>();
+  return { code: code!.code, agent_status: status };
+}
+
+/** req-tidier's write tools: every rewrite marks the node tidied, so its own output never re-queues. */
+export function tidierTools(caller: AgentCaller): PaTool[] {
+  return [
+    {
+      name: "tidy_node",
+      title: "Save a tidied requirement or feature",
+      description:
+        "Overwrites a requirement's or feature's title, summary and/or detail_yaml (full YAML) with the tidied " +
+        "version and marks it tidied. expected_hash is the node's `hash` from get_task_context: if Steven changed " +
+        "the node since, nothing is written. With no fields it only marks the node tidied (nothing to change). " +
+        "Status, impl and agent can't be changed.",
+      shape: {
+        id: z.union([z.number().int(), z.string().min(1)]).describe("Requirement or feature code (REQ-001, FEA-001)"),
+        expected_hash: z.string().min(1).describe("The node's hash from get_task_context"),
+        title: z.string().optional(),
+        summary: z.string().optional(),
+        detail_yaml: z.string().optional().describe("The full YAML (replaces the stored one)"),
+      },
+      annotations: WRITE,
+      run: async (db, userId, { id, expected_hash, title, summary, detail_yaml }) => {
+        const node = await findTidyNode(db, caller, id);
+        const current = await db
+          .prepare("SELECT type, title, summary, detail_yaml FROM nodes WHERE user_id = ? AND id = ?")
+          .bind(userId, node.id)
+          .first<{ type: string; title: string; summary: string; detail_yaml: string }>();
+        if ((await contentHash(current!)) !== expected_hash) {
+          throw new ToolError(`${node.code} changed since you read it — skipped; it will be tidied on a later run`);
+        }
+        const changed = title !== undefined || summary !== undefined || detail_yaml !== undefined;
+        if (changed) await updateNode(db, userId, { id: node.id, title, summary, detail_yaml });
+        await refreshContentHash(db, userId, node.id, { markTidied: true });
+        return { code: node.code, changed };
+      },
+    },
+    {
+      name: "split_requirement",
+      title: "Split features off into a new requirement",
+      description:
+        "Creates a new requirement next to this one (same project, same status and impl) and moves the listed " +
+        "features into it. Each feature must belong to this requirement and at least one must stay. The new " +
+        "requirement is marked tidied; tidy the moved features with tidy_node as usual.",
+      shape: {
+        id: z.union([z.number().int(), z.string().min(1)]).describe("The requirement to split (REQ-001)"),
+        title: z.string().min(1).describe("Title of the new requirement"),
+        summary: z.string().describe("1–2 sentences"),
+        detail_yaml: z.string().optional().describe("YAML for the new requirement (description, test_scenarios, …)"),
+        feature_ids: z.array(z.union([z.number().int(), z.string().min(1)])).min(1).describe("Features to move (FEA-001)"),
+      },
+      annotations: WRITE,
+      run: async (db, userId, { id, title, summary, detail_yaml, feature_ids }) => {
+        const req = await findTidyNode(db, caller, id);
+        if (req.type !== "requirement") throw new ToolError(`${req.code} is not a requirement`);
+        const meta = await db
+          .prepare("SELECT status, impl FROM nodes WHERE user_id = ? AND id = ?")
+          .bind(userId, req.id)
+          .first<{ status: string; impl: string }>();
+        const features: Awaited<ReturnType<typeof findTidyNode>>[] = [];
+        for (const f of feature_ids) {
+          const node = await findTidyNode(db, caller, f);
+          if (node.type !== "feature" || node.parent_id !== req.id) {
+            throw new ToolError(`${node.code} is not a feature of ${req.code}`);
+          }
+          if (!features.some((x) => x.id === node.id)) features.push(node);
+        }
+        const total = await db
+          .prepare("SELECT COUNT(*) AS n FROM nodes WHERE user_id = ? AND parent_id = ? AND type = 'feature' AND deleted_at IS NULL")
+          .bind(userId, req.id)
+          .first<{ n: number }>();
+        if (features.length >= total!.n) throw new ToolError(`At least one feature must stay in ${req.code}`);
+
+        const { node: created } = await createNode(db, userId, {
+          type: "requirement",
+          parent_id: req.parent_id,
+          title,
+          summary,
+          detail_yaml,
+          status: meta!.status,
+          impl: meta!.impl,
+        });
+        const newId = (created as Row).id as number;
+        for (const f of features) await moveNode(db, userId, f.id, newId);
+        await refreshContentHash(db, userId, newId, { markTidied: true });
+        return { created: (created as Row).code, moved: features.map((f) => f.code) };
+      },
+    },
+  ];
+}
+
 /** Every tool an agent token sees: its agent tools + the allowed PA tools. */
 export function toolsForAgent(caller: AgentCaller): PaTool[] {
+  if (caller.name === TIDIER) {
+    return [...agentTools(caller), ...tidierTools(caller), ...PA_TOOLS.filter((t) => TIDIER_PA_TOOLS.has(t.name))];
+  }
   return [...agentTools(caller), ...PA_TOOLS.filter((t) => AGENT_PA_TOOLS.has(t.name))];
 }
 

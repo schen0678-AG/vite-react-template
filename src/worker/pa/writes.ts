@@ -8,6 +8,7 @@
 import { nextCode } from "./codes";
 import { getDraft, getNode, parseRef, type Ref } from "./queries";
 import { checkSensitive } from "./sensitive";
+import { refreshContentHash } from "./tidy";
 import { validate, type FieldError, type SchemaType } from "./validate";
 
 type NodeType = "project" | "requirement" | "feature";
@@ -242,11 +243,11 @@ export async function createNode(db: D1Database, userId: string, input: CreateNo
   const parentId = parent?.id ?? null;
   const sortOrder = await nextSortOrder(db, userId, parentId);
   const agent = input.agent || null;
-  await db
+  const inserted = await db
     .prepare(
       `INSERT INTO nodes (user_id, code, parent_id, type, title, summary, detail_yaml, status, impl,
                           agent, agent_status, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     )
     .bind(
       userId,
@@ -262,9 +263,10 @@ export async function createNode(db: D1Database, userId: string, input: CreateNo
       agent ? "pending" : null,
       sortOrder,
     )
-    .run();
+    .first<{ id: number }>();
 
   const warnings = input.type === "feature" && parent ? await featureWarnings(db, userId, parent.id) : [];
+  await refreshContentHash(db, userId, inserted!.id);
   return { node: await loadNode(db, userId, code), warnings };
 }
 
@@ -321,6 +323,7 @@ export async function updateNode(db: D1Database, userId: string, input: UpdateNo
     .prepare(`UPDATE nodes SET ${sets.join(", ")}, updated_at = datetime('now') WHERE user_id = ? AND id = ?`)
     .bind(...binds, userId, node.id)
     .run();
+  await refreshContentHash(db, userId, node.id);
   return { node: await loadNode(db, userId, node.code), warnings: [] as string[] };
 }
 
@@ -448,6 +451,7 @@ export async function mergeNodes(db: D1Database, userId: string, input: MergeNod
     db.prepare(`UPDATE nodes SET deleted_at = ? WHERE user_id = ? AND id ${inSources}`).bind(ts, userId, ids),
   ]);
 
+  await refreshContentHash(db, userId, target.id);
   const warnings = target.type === "requirement" ? await featureWarnings(db, userId, target.id) : [];
   return {
     merged: sources.map((s) => s.code),
