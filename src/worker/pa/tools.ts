@@ -8,6 +8,7 @@ import manual from "./instructions.md?raw";
 import { getContext, getDraft, getNode, listActions, listDrafts, search } from "./queries";
 import {
   WriteError,
+  addAttachment,
   createAction,
   createNode,
   deleteAction,
@@ -324,6 +325,23 @@ export const PA_TOOLS: PaTool[] = [
     annotations: DESTRUCTIVE,
     confirm: true,
     run: (db, userId, { id }) => deleteContact(db, userId, id),
+  },
+
+  {
+    name: "add_attachment",
+    title: "Record an attachment reference",
+    description:
+      "Records a reference to a file on a node or action: file name, link (e.g. the Gmail message link) " +
+      "and a one-line summary based on the file name and the surrounding text. The file itself is " +
+      "never read, copied or stored.",
+    shape: {
+      target: idOrCode("Node or action the file belongs to (PRJ / REQ / FEA / ACT code)"),
+      file_name: z.string().min(1),
+      link: z.string().min(1).describe("http(s) link where the file lives"),
+      summary: z.string().optional().describe("One line; from the file name and email text, not the file's contents"),
+    },
+    annotations: WRITE,
+    run: (db, userId, args) => addAttachment(db, userId, args),
   },
 
   /* ── Outbox (phase 2.5) ────────────────────────────────── */

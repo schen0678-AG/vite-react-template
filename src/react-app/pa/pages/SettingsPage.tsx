@@ -7,7 +7,7 @@ import { InlineText } from "../components/common";
 import { errorText, pa, setViewAs, useApi } from "../lib/api";
 import type { Contact } from "../lib/types";
 import { cn, shortDate } from "../lib/utils";
-import { Button, ConfirmDialog, ErrorText, Input, Label, Select, Textarea } from "../ui";
+import { Button, Checkbox, ConfirmDialog, Dialog, ErrorText, Input, Label, Select, Textarea } from "../ui";
 import { useMe } from "../lib/me";
 
 /* ── Contacts ──────────────────────────────────────────────── */
@@ -146,36 +146,151 @@ function WritingStyle({ readOnly }: { readOnly: boolean }) {
 
 /* ── Agents ────────────────────────────────────────────────── */
 
+// Sub agents run in the laptop container. Each has its own token (shown once,
+// stored only as a hash) and an enabled switch the scheduler obeys.
+
 interface Agent {
   id: number;
   name: string;
   target: string;
   description: string;
   enabled: boolean;
+  has_token: boolean;
   last_seen: string | null;
+  last_error: string | null;
   online: boolean;
 }
 
-function Agents() {
-  const { data } = useApi<{ agents: Agent[] }>("/agents");
-  if (data && data.agents.length === 0) {
-    return <p className="text-sm text-muted-foreground">No agents registered yet. Agents run in the laptop container (phase 4).</p>;
-  }
+function TokenDialog({ token, onClose }: { token: string | null; onClose: () => void }) {
   return (
-    <ul>
-      {data?.agents.map((a) => (
-        <li key={a.id} className="flex items-start gap-3 border-b border-border py-3">
-          <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", a.online ? "bg-accent" : "bg-muted-foreground/40")} />
-          <div className="min-w-0 flex-1">
-            <div className="text-sm font-medium">
-              {a.name} {!a.enabled && <span className="text-xs font-normal text-muted-foreground">(disabled)</span>}
-            </div>
-            {a.description && <p className="text-sm text-muted-foreground">{a.description}</p>}
+    <Dialog
+      open={token !== null}
+      onOpenChange={(open) => !open && onClose()}
+      title="Agent token"
+      description="Copy it into the container's .env now — it isn't shown again. Anyone with it can read and write your Agentlytics data as this agent."
+    >
+      <code className="block break-all rounded-pa border border-border bg-muted p-2 text-xs">{token}</code>
+      <div className="mt-4 flex justify-end gap-2">
+        <Button
+          onClick={() =>
+            navigator.clipboard.writeText(token ?? "").then(
+              () => toast("Copied"),
+              () => toast("Copy failed — select the text instead"),
+            )
+          }
+        >
+          Copy
+        </Button>
+        <Button variant="primary" onClick={onClose}>
+          Done
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
+
+function AgentRow({ a, readOnly, onToken }: { a: Agent; readOnly: boolean; onToken: (t: string) => void }) {
+  const [revoking, setRevoking] = useState(false);
+  const run = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+    } catch (err) {
+      toast(errorText(err));
+    }
+  };
+  return (
+    <li className="border-b border-border py-3">
+      <div className="flex items-start gap-3">
+        <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", a.online ? "bg-accent" : "bg-muted-foreground/40")} />
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium">
+            {a.name} {!a.enabled && <span className="text-xs font-normal text-muted-foreground">(off)</span>}
           </div>
-          <span className="shrink-0 text-xs text-muted-foreground">{a.online ? "Online" : a.last_seen ? `Seen ${shortDate(a.last_seen)}` : "Never seen"}</span>
-        </li>
-      ))}
-    </ul>
+          {a.description && <p className="text-sm text-muted-foreground">{a.description}</p>}
+          <InlineText
+            className="text-sm text-muted-foreground"
+            value={a.target}
+            placeholder="Target (where it runs, e.g. laptop)"
+            readOnly={readOnly}
+            onSave={(target) => pa("PATCH", `/agents/${a.id}`, { target })}
+          />
+          {a.last_error && <p className="mt-1 rounded-pa bg-warn-soft px-2.5 py-1.5 text-xs text-warn">Last run failed: {a.last_error}</p>}
+        </div>
+        <span className="shrink-0 text-xs text-muted-foreground">
+          {a.online ? "Online" : a.last_seen ? `Seen ${shortDate(a.last_seen)}` : "Never seen"}
+        </span>
+      </div>
+      {!readOnly && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 pl-5">
+          <label className="mr-2 flex items-center gap-1.5 text-sm">
+            <Checkbox checked={a.enabled} onChange={(e) => run(() => pa("PATCH", `/agents/${a.id}`, { enabled: e.target.checked }))} />
+            Enabled
+          </label>
+          <Button
+            size="sm"
+            onClick={() => run(async () => onToken((await pa<{ token: string }>("POST", `/agents/${a.id}/token`)).token))}
+          >
+            {a.has_token ? "New token" : "Issue token"}
+          </Button>
+          {a.has_token && (
+            <Button size="sm" variant="quiet" onClick={() => setRevoking(true)}>
+              Revoke token
+            </Button>
+          )}
+        </div>
+      )}
+      <ConfirmDialog
+        open={revoking}
+        onOpenChange={setRevoking}
+        title={`Revoke ${a.name}'s token?`}
+        description="The container stops reaching Agentlytics as this agent until you issue a new token."
+        confirmLabel="Revoke"
+        onConfirm={() => run(() => pa("DELETE", `/agents/${a.id}/token`))}
+      />
+    </li>
+  );
+}
+
+function Agents({ readOnly }: { readOnly: boolean }) {
+  const { data } = useApi<{ agents: Agent[] }>("/agents");
+  const [form, setForm] = useState({ name: "", target: "laptop", description: "" });
+  const [error, setError] = useState("");
+  const [token, setToken] = useState<string | null>(null);
+
+  const add = async () => {
+    try {
+      const res = await pa<{ token: string }>("POST", "/agents", form);
+      setForm({ name: "", target: "laptop", description: "" });
+      setError("");
+      setToken(res.token);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  return (
+    <div>
+      {!readOnly && (
+        <div className="mb-6 grid gap-2 sm:grid-cols-[1fr_1fr_2fr_auto]">
+          <Input placeholder="Name, e.g. pa-inbox" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <Input placeholder="Target" value={form.target} onChange={(e) => setForm({ ...form, target: e.target.value })} />
+          <Input placeholder="What it does" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          <Button onClick={add} disabled={!form.name.trim()}>
+            Add agent
+          </Button>
+          <ErrorText>{error}</ErrorText>
+        </div>
+      )}
+      {data && data.agents.length === 0 && (
+        <p className="text-sm text-muted-foreground">No agents yet. Add pa-inbox, then put its token in the laptop container's .env.</p>
+      )}
+      <ul>
+        {data?.agents.map((a) => (
+          <AgentRow key={a.id} a={a} readOnly={readOnly} onToken={setToken} />
+        ))}
+      </ul>
+      <TokenDialog token={token} onClose={() => setToken(null)} />
+    </div>
   );
 }
 
@@ -290,7 +405,7 @@ export default function SettingsPage() {
       <div className="mt-6">
         {tab === "contacts" && <Contacts readOnly={readOnly} />}
         {tab === "style" && <WritingStyle readOnly={readOnly} />}
-        {tab === "agents" && <Agents />}
+        {tab === "agents" && <Agents readOnly={readOnly} />}
         {tab === "users" && isAdmin && <Users selfId={me.user.id} />}
       </div>
       <div className="mt-12 border-t border-border pt-4">

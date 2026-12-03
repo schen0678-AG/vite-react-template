@@ -11,6 +11,7 @@ import { sessionUser } from "./session";
 import { ToolError, executeTool } from "./tools";
 import { WriteError, createNode } from "./writes";
 import { registerChatRoutes } from "./chat";
+import { AGENT_NAME_RE, issueToken, revokeToken } from "./agents";
 
 export type PaVars = {
   /** Whose data this request reads / writes (the viewed user when an admin views as). */
@@ -301,18 +302,76 @@ export function buildPaWeb() {
 
   web.get("/agents", async (c) => {
     const res = await c.env.PA_DB.prepare(
-      "SELECT id, name, target, description, enabled, last_seen FROM agents WHERE user_id = ? ORDER BY name",
+      `SELECT id, name, target, description, enabled, last_seen, last_error, token_hash IS NOT NULL AS has_token
+       FROM agents WHERE user_id = ? ORDER BY name`,
     )
       .bind(c.get("userId"))
-      .all<{ last_seen: string | null; enabled: number }>();
+      .all<{ last_seen: string | null; enabled: number; has_token: number }>();
     const now = Date.now();
     return c.json({
       agents: res.results.map((a) => ({
         ...a,
         enabled: Boolean(a.enabled),
+        has_token: Boolean(a.has_token),
         online: a.last_seen ? now - Date.parse(`${a.last_seen.replace(" ", "T")}Z`) < ONLINE_WINDOW_MS : false,
       })),
     });
+  });
+  // Registering an agent issues its token; the plaintext is returned once only.
+  web.post("/agents", async (c) => {
+    const db = c.env.PA_DB;
+    const { name, target, description } = await body(c);
+    const errors = [];
+    if (typeof name !== "string" || !AGENT_NAME_RE.test(name.trim())) {
+      errors.push({ field: "name", reason: "lowercase letters, digits and dashes, e.g. pa-inbox" });
+    }
+    if (target !== undefined && typeof target !== "string") errors.push({ field: "target", reason: "must be text" });
+    if (description !== undefined && typeof description !== "string") {
+      errors.push({ field: "description", reason: "must be text" });
+    }
+    if (errors.length) return c.json({ error: "Validation failed", errors }, 400);
+    const row = await db
+      .prepare(
+        `INSERT INTO agents (user_id, name, target, description, created_at) VALUES (?, ?, ?, ?, datetime('now'))
+         ON CONFLICT (user_id, name) DO NOTHING RETURNING id`,
+      )
+      .bind(c.get("userId"), (name as string).trim(), ((target as string) ?? "").trim(), ((description as string) ?? "").trim())
+      .first<{ id: number }>();
+    if (!row) return c.json({ error: `An agent named ${name} already exists` }, 409);
+    const token = await issueToken(db, c.get("userId"), row.id);
+    return c.json({ id: row.id, token });
+  });
+  web.patch("/agents/:id", async (c) => {
+    const { enabled, target, description } = await body(c);
+    const sets: string[] = [];
+    const binds: (string | number)[] = [];
+    if (typeof enabled === "boolean") {
+      sets.push("enabled = ?");
+      binds.push(enabled ? 1 : 0);
+    }
+    if (typeof target === "string") {
+      sets.push("target = ?");
+      binds.push(target.trim());
+    }
+    if (typeof description === "string") {
+      sets.push("description = ?");
+      binds.push(description.trim());
+    }
+    if (!sets.length) return c.json({ error: "Nothing to update — pass enabled, target or description" }, 400);
+    const row = await c.env.PA_DB.prepare(
+      `UPDATE agents SET ${sets.join(", ")} WHERE user_id = ? AND id = ? RETURNING id, name, target, description, enabled`,
+    )
+      .bind(...binds, c.get("userId"), Number(c.req.param("id")))
+      .first<{ enabled: number }>();
+    return row ? c.json({ agent: { ...row, enabled: Boolean(row.enabled) } }) : c.json({ error: "Not found: agent" }, 404);
+  });
+  web.post("/agents/:id/token", async (c) => {
+    const token = await issueToken(c.env.PA_DB, c.get("userId"), Number(c.req.param("id")));
+    return token ? c.json({ token }) : c.json({ error: "Not found: agent" }, 404);
+  });
+  web.delete("/agents/:id/token", async (c) => {
+    const ok = await revokeToken(c.env.PA_DB, c.get("userId"), Number(c.req.param("id")));
+    return ok ? c.json({ revoked: true }) : c.json({ error: "Not found: agent" }, 404);
   });
 
   /* Users (admin) */

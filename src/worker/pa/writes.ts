@@ -686,6 +686,47 @@ export async function deleteContact(db: D1Database, userId: string, id: number) 
   return { deleted: res.name };
 }
 
+/* ── Attachment references ─────────────────────────────────── */
+
+// A reference only: the file stays where it is (the PA Gmail message, or
+// wherever Steven keeps it). Its contents are never read or copied.
+
+export interface AttachmentInput {
+  target: IdOrCode;
+  file_name: string;
+  link: string;
+  summary?: string;
+}
+
+export async function addAttachment(db: D1Database, userId: string, input: AttachmentInput) {
+  const errors: FieldError[] = [];
+  if (!input.file_name.trim()) errors.push({ field: "file_name", reason: "must not be empty" });
+  if (!/^https?:\/\/\S+$/i.test(input.link.trim())) {
+    errors.push({ field: "link", reason: "must be an http(s) link (e.g. the Gmail message link)" });
+  }
+  checkText(errors, { file_name: input.file_name, summary: input.summary });
+  throwIfErrors(errors);
+
+  const ref = refOrThrow(input.target);
+  const isAction = ref.by === "code" && ref.code.startsWith("ACT-");
+  const target = isAction ? await findAction(db, userId, input.target) : await findNode(db, userId, input.target);
+  const row = await db
+    .prepare(
+      `INSERT INTO attachments (user_id, node_id, action_id, file_name, link, summary)
+       VALUES (?, ?, ?, ?, ?, ?) RETURNING id, file_name, link, summary`,
+    )
+    .bind(
+      userId,
+      isAction ? null : target.id,
+      isAction ? target.id : null,
+      input.file_name.trim(),
+      input.link.trim(),
+      (input.summary ?? "").trim(),
+    )
+    .first();
+  return { attached_to: target.code, attachment: row };
+}
+
 /* ── Drafts (the Outbox) ───────────────────────────────────── */
 
 // Agentlytics never sends: a draft waits in the Outbox until Steven sends it

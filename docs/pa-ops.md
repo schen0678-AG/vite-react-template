@@ -1,6 +1,6 @@
 # Agentlytics PA — operations
 
-Phase 1: data layer + read tools. Phase 2: OAuth, per-user isolation, write tools. Phase 2.5: Outbox draft tools, PA Gmail wording, no company integrations. Phase 3: website (`/assistant/*`, `/plans/REQ-xxx`) + chat assistant. See `overview.md.md` and `phase-N.md.md`.
+Phase 1: data layer + read tools. Phase 2: OAuth, per-user isolation, write tools. Phase 2.5: Outbox draft tools, PA Gmail wording, no company integrations. Phase 3: website (`/assistant/*`, `/plans/REQ-xxx`) + chat assistant. Phase 4: agent platform (`/agent-mcp`, agent tokens, laptop container) + pa-inbox. See `overview.md.md` and `phase-N.md.md`.
 
 Agentlytics connects to no company system. Input is chat plus the PA Gmail (`schen0678pa@gmail.com`, an input mailbox — not a user; Steven signs in as `schen0678@gmail.com`). Agentlytics never sends email.
 
@@ -9,12 +9,12 @@ Agentlytics connects to no company system. Input is chat plus the PA Gmail (`sch
 | What | Where |
 | --- | --- |
 | D1 database | `agentlytics` (binding `PA_DB`), id `fa0d142a-25f9-4550-8321-9f591f11667f` |
-| Schema + seed | `pa/migrations/0001_init.sql`, `0002_seed.sql`, `0003_outbox.sql` (drafts rebuilt: nullable action_id, status, sent_at, deleted_at), `0004_phase3.sql` (`plan_docs`, `chat_usage`, `users.onboarded_at`) — wrangler D1 migrations; never edit an applied one |
+| Schema + seed | `pa/migrations/0001_init.sql`, `0002_seed.sql`, `0003_outbox.sql` (drafts rebuilt: nullable action_id, status, sent_at, deleted_at), `0004_phase3.sql` (`plan_docs`, `chat_usage`, `users.onboarded_at`), `0005_agents.sql` (agent `last_error`, `created_at`, unique `token_hash`) — wrangler D1 migrations; never edit an applied one |
 | JSON Schemas | `schemas/*.schema.json` |
 | Worker code | `src/worker/pa/` — `tools.ts` (the tool registry, shared by MCP and the chat), `mcp.ts` (MCP server over the registry), `web.ts` (website REST API `/api/pa/*`), `session.ts` (website login + cookie), `chat.ts` (chat assistant), `queries.ts` (reads), `writes.ts` (writes), `validate.ts`, `sensitive.ts` (PII check), `codes.ts`, `outbox.ts` (mailto / .eml builders), `oauth.ts` (OAuth + consent + Google sign-in), `instructions.md` (operating manual) |
 | OAuth storage | KV namespace bound as `OAUTH_KV` (clients, grants, hashed tokens — managed by `@cloudflare/workers-oauth-provider`) |
 | Website | `src/react-app/pa/` — `PaApp.tsx` (shell, routes), `pages/`, `components/` (DetailFields, ChatPanel, SearchBox), `ui/` (shadcn-style primitives); tokens under `.pa` in `src/react-app/index.css` |
-| Tests | `test/pa/phase1.test.ts`, `phase2.test.ts`, `phase2_5.test.ts`, `phase3.test.ts` (REST, view-as, .eml, chat loop with a scripted model, cap, onboarding) — `npm test` (workerd, fresh local D1; tokens issued through the real OAuth code flow) |
+| Tests | `test/pa/phase1.test.ts`, `phase2.test.ts`, `phase2_5.test.ts`, `phase3.test.ts` (REST, view-as, .eml, chat loop with a scripted model, cap, onboarding), `phase4.test.ts` (agent tokens, /agent-mcp tool set, tasks, attachments); container: `agents/test/` via `npm run test:agents` — `npm test` (workerd, fresh local D1; tokens issued through the real OAuth code flow) |
 
 ## MCP endpoint and sign-in
 
@@ -109,6 +109,46 @@ To revoke a connection, delete the user row or let the refresh token lapse; gran
 2. `npm run pa:migrate:remote` (applies 0004).
 3. `npm run build && npm run deploy` (`/pa/*` is in `run_worker_first`). `ANTHROPIC_API_KEY` is already a prod secret.
 4. Done-when: on desktop and phone — search finds an item, edit it inline, ask the chat to move a feature and to merge two requirements (Confirm card), open an Outbox draft in the email app.
+
+## Agent platform + pa-inbox (phase 4)
+
+Sub agents run in a Docker container on the laptop with the laptop's Claude subscription. They never send email and never connect to a company system.
+
+| What | Where |
+| --- | --- |
+| Registry + tokens | `agents` table (0005 adds `last_error`, `created_at`, unique `token_hash`). Settings → Agents: add, enable/disable, target, issue / replace / revoke token. The token (`agt_…`) is shown once; only its SHA-256 is stored. REST: `POST /api/pa/agents`, `PATCH /agents/:id`, `POST|DELETE /agents/:id/token` |
+| Agent endpoint | `POST /agent-mcp` with `Authorization: Bearer agt_…` (`src/worker/pa/agents.ts`; routed in `withOAuth` before the OAuth provider). Every call updates `last_seen` (Settings shows Online for 5 minutes) |
+| Agent tool set | `get_my_tasks(agent)`, `get_task_context(id)`, `complete_task(id, result, status)`, `report_run(agent, error?)` + the non-destructive PA tools (`AGENT_PA_TOOLS`). No deletes, merges, moves, restores or `mark_draft_sent` — an email can't make an agent remove anything |
+| Failures | `complete_task(failed)` → `last_error` on the record (website shows it); no retry — set `agent` again to re-queue. Runs without a record (an email) → `report_run(error)` → shown under the agent in Settings |
+| Definitions | `.claude/agents/<name>.md` (role + trigger) and `.claude/skills/<skill>/SKILL.md` (rules). pa-inbox → skill `inbox-triage` |
+| Container | `agents/` — `scheduler.mjs` (loop), `lib/gmail.mjs`, `lib/claude.mjs`, `lib/mcp-client.mjs`, `consent.mjs`, `Dockerfile`, `compose.yaml`, `.env.example`. Tests: `npm run test:agents` |
+| New shared tool | `add_attachment(target, file_name, link, summary)` — reference only (MCP, chat and agents) |
+
+### How the scheduler works
+
+- On start it processes everything pending, then every 60 s, one run at a time. Agents = every `PA_TOKEN_<NAME>` in `.env` (`PA_TOKEN_PA_INBOX` → pa-inbox). An agent switched off in Settings is skipped (the server also returns no tasks).
+- **Record tasks** (phase 5 agents): each pending record → one `claude -p --agent <name>` run; the agent calls `complete_task`; a crash or timeout (10 min) is recorded as failed.
+- **pa-inbox**: the scheduler — not Claude — reads the PA Gmail (`in:inbox is:unread`, minus the done / failed labels, oldest first, so a backlog after the laptop was off is processed in order).
+  - Sender must be in `PA_ALLOWED_SENDERS` **and** authenticated by Gmail (DMARC pass, or DKIM / SPF pass for the From domain, read from Gmail's own `Authentication-Results`). Anything else stays unread and unlabelled; nothing is written.
+  - The body (plain text, or HTML converted) and image parts (inline or attached — screenshots) go to a run folder in memory as `email.md` + `image-NN.*`. Other attachments are listed by name only and never downloaded.
+  - Claude runs with the pa-inbox agent: only the Agentlytics MCP (agent token), built-in tools Read + Skill, Read allowed in the run folder only, `dontAsk` permissions, and an environment without Gmail secrets.
+  - Success → mark read + label `agentlytics/done`. Failure → mark read + label `agentlytics/failed` + `report_run(error)`. No retry: to retry, remove the label and mark it unread.
+- Logs: `docker compose logs -f` (from `agents/`).
+
+### Phase 4 go-live (manual, Steven)
+
+1. **Gmail API, personal GCP project** (not `agenlytics-labs` — its consent screen is shared by six apps and in Testing mode, where refresh tokens expire after 7 days):
+   - console.cloud.google.com → new project (e.g. `agentlytics-pa-gmail`) → APIs & Services → enable **Gmail API**.
+   - OAuth consent screen → External → add scope `.../auth/gmail.modify` → **Publish app** (In production; unverified is fine for personal use — Google shows an "unverified app" warning once).
+   - Credentials → Create OAuth client → **Desktop app** → copy the client id + secret into `agents/.env` (`cp agents/.env.example agents/.env`).
+2. `node agents/consent.mjs` → sign in as **schen0678pa@gmail.com** → it writes `GMAIL_REFRESH_TOKEN` into `agents/.env` (it refuses any other account).
+3. `npm run pa:migrate:remote` (applies 0005) → `npm run build && npm run deploy` (`/agent-mcp` is in `run_worker_first`).
+4. agenlytics.ai → Settings → Agents → Add agent `pa-inbox`, target `laptop` → copy the token into `PA_TOKEN_PA_INBOX`.
+5. `claude setup-token` on the laptop → `CLAUDE_CODE_OAUTH_TOKEN` (subscription, not API billing). Set `PA_ALLOWED_SENDERS` to your own addresses.
+6. Docker Desktop running → `cd agents && docker compose up -d --build` → `docker compose logs -f` shows `agentlytics scheduler: pa-inbox → https://agenlytics.ai`. Settings shows pa-inbox Online.
+7. Done-when: forward an email ("please submit the report by 3pm") to schen0678pa@gmail.com → within 2 minutes an open action appears under the right project, and the email is read + labelled `agentlytics/done`. Also: a mail from another address stays unread; stop the container, forward two mails, start it → both are filed.
+
+Local test: `npm run dev`, `PA_URL=http://host.docker.internal:5173` in `agents/.env`, an agent token from local Settings.
 
 ## Backup = D1 Time Travel (point-in-time recovery)
 

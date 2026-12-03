@@ -42,12 +42,12 @@ async function runTool(tool: PaTool, db: D1Database, userId: string, args: unkno
   }
 }
 
-export function buildServer(db: D1Database, userId: string): McpServer {
+export function buildServer(db: D1Database, userId: string, tools: PaTool[] = PA_TOOLS): McpServer {
   const server = new McpServer(
-    { name: "agentlytics", title: "Agentlytics", version: "0.3.0" },
+    { name: "agentlytics", title: "Agentlytics", version: "0.4.0" },
     { instructions: SERVER_INSTRUCTIONS },
   );
-  for (const tool of PA_TOOLS) {
+  for (const tool of tools) {
     const config = { title: tool.title, description: tool.description, annotations: tool.annotations };
     if (tool.shape) {
       server.registerTool(tool.name, { ...config, inputSchema: tool.shape }, (args) => runTool(tool, db, userId, args));
@@ -58,8 +58,9 @@ export function buildServer(db: D1Database, userId: string): McpServer {
   return server;
 }
 
-export async function handleMcp(req: Request, db: D1Database, userId: string): Promise<Response> {
-  const server = buildServer(db, userId);
+/** Serves one MCP request. `tools` defaults to the full set (OAuth users); agent tokens get a narrower one. */
+export async function handleMcp(req: Request, db: D1Database, userId: string, tools?: PaTool[]): Promise<Response> {
+  const server = buildServer(db, userId, tools);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, // stateless
     enableJsonResponse: true,

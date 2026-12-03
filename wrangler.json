@@ -16,6 +16,7 @@
 			"/api/*",
 			"/mcp",
 			"/mcp/*",
+			"/agent-mcp",
 			"/authorize",
 			"/token",
 			"/register",

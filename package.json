@@ -60,6 +60,7 @@
 		"lint": "eslint .",
 		"preview": "npm run build && vite preview",
 		"test": "vitest run",
+		"test:agents": "node --test agents/test/*.test.mjs",
 		"pa:migrate:local": "wrangler d1 migrations apply agentlytics --local",
 		"pa:migrate:remote": "wrangler d1 migrations apply agentlytics --remote",
 		"pa:add-user": "node scripts/pa-add-user.mjs"

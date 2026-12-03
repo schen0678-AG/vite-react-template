@@ -16,6 +16,7 @@ import {
 } from "@cloudflare/workers-oauth-provider";
 import type { Hono } from "hono";
 import { verifyGoogleIdToken } from "../auth";
+import { AGENT_MCP_PATH, handleAgentMcp } from "./agents";
 import { handleMcp } from "./mcp";
 
 declare global {
@@ -76,12 +77,18 @@ export function providerOptions(origin: string, defaultHandler: Fetcher): OAuthP
   };
 }
 
-/** Wraps the Hono app: /mcp needs a token; everything else reaches the app. */
+/**
+ * Wraps the Hono app: /mcp needs an OAuth token; /agent-mcp takes an agent
+ * token instead (agents.ts — the laptop container can't run an OAuth flow);
+ * everything else reaches the app.
+ */
 export function withOAuth(app: Fetcher): Fetcher {
   const providers = new Map<string, OAuthProvider<Env>>();
   return {
     fetch(req, env, ctx) {
-      const origin = new URL(req.url).origin;
+      const url = new URL(req.url);
+      if (url.pathname === AGENT_MCP_PATH) return handleAgentMcp(req, env);
+      const origin = url.origin;
       let provider = providers.get(origin);
       if (!provider) {
         provider = new OAuthProvider<Env>(providerOptions(origin, app));

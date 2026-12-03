@@ -1,0 +1,23 @@
+# Agentlytics agent container. Run from this folder:
+#   docker compose up -d --build        (redeploy = git pull + the same command)
+#   docker compose logs -f
+services:
+  agents:
+    build: .
+    container_name: agentlytics-agents
+    restart: unless-stopped
+    env_file: .env
+    # Sandbox: the only host path mounted is the agent + skill definitions,
+    # read-only. Run folders and MCP configs live in memory.
+    volumes:
+      - ../.claude:/app/.claude:ro
+    tmpfs:
+      - /work:uid=1000,gid=1000,mode=0700
+      - /run/agentlytics:uid=1000,gid=1000,mode=0700
+    # Lets PA_URL=http://host.docker.internal:5173 reach `npm run dev` for local tests.
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
