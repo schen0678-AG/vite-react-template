@@ -11,8 +11,8 @@
 //     Claude on it, then marks it read + labels it done / failed.
 
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
 import path from "node:path";
+import { agentDefined, agentsFromEnv } from "./lib/agents.mjs";
 import { runClaude, writeMcpConfig } from "./lib/claude.mjs";
 import {
   DONE_LABEL,
@@ -41,12 +41,6 @@ const log = (...args) => console.log(new Date().toISOString(), ...args);
 
 /* ── Setup ─────────────────────────────────────────────────── */
 
-function agentsFromEnv(env) {
-  return Object.entries(env)
-    .filter(([k, v]) => k.startsWith("PA_TOKEN_") && v)
-    .map(([k, token]) => ({ name: k.slice("PA_TOKEN_".length).toLowerCase().replace(/_/g, "-"), token }));
-}
-
 function requireEnv(names) {
   const missing = names.filter((n) => !process.env[n]);
   if (missing.length) throw new Error(`Missing in .env: ${missing.join(", ")}`);
@@ -61,8 +55,7 @@ async function setup() {
   for (const a of agents) {
     a.mcp = new AgentMcp({ url: `${PA_URL}/agent-mcp`, token: a.token });
     a.mcpConfig = await writeMcpConfig(SECRET_DIR, a.name, `${PA_URL}/agent-mcp`, a.token);
-    a.defined = existsSync(path.join(APP_DIR, ".claude", "agents", `${a.name}.md`));
-    if (!a.defined) log(`[${a.name}] no .claude/agents/${a.name}.md — its tasks wait until it is defined`);
+    if (!agentDefined(APP_DIR, a.name)) log(`[${a.name}] no .claude/agents/${a.name}.md — its tasks wait until it is defined`);
   }
   let gmail = null;
   if (agents.some((a) => a.name === "pa-inbox")) {
@@ -162,9 +155,9 @@ async function tick(state) {
   for (const agent of state.agents) {
     try {
       const { enabled, tasks } = await agent.mcp.call("get_my_tasks", { agent: agent.name });
-      if (!enabled) continue;
-      if (agent.defined) for (const task of tasks) await runRecordTask(agent, task);
-      if (agent.name === "pa-inbox" && state.gmail && agent.defined) await pollInbox(agent, state.gmail, state.allowed);
+      if (!enabled || !agentDefined(APP_DIR, agent.name)) continue;
+      for (const task of tasks) await runRecordTask(agent, task);
+      if (agent.name === "pa-inbox" && state.gmail) await pollInbox(agent, state.gmail, state.allowed);
     } catch (err) {
       log(`[${agent.name}] ${err.message}`);
       await agent.mcp.call("report_run", { agent: agent.name, error: err.message }).catch(() => {});
