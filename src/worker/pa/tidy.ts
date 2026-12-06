@@ -32,7 +32,10 @@ function detailWithoutLinks(text: string | null): unknown {
   try {
     const data = parse(text);
     if (!data || typeof data !== "object") return data ?? {};
-    const { links: _links, ...rest } = data as Record<string, unknown>;
+    // links and tags are bookkeeping, not content: editing them never queues the tidier
+    const rest = { ...(data as Record<string, unknown>) };
+    delete rest.links;
+    delete rest.tags;
     return rest;
   } catch {
     return text; // unparsable YAML still hashes, as raw text

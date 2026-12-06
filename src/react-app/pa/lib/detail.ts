@@ -28,6 +28,7 @@ export interface Detail {
   links?: string[];
   proposal?: Proposal;
   repo?: string;
+  tags?: string[];
   notes?: string;
   source_link?: string;
   recipients?: string[];

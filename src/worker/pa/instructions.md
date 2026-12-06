@@ -30,13 +30,27 @@ Input comes from two channels only: this chat, and emails or screenshots Steven 
 
 | Type | Fields |
 | --- | --- |
-| project | `context`, `repo` |
-| requirement | `description`, `test_scenarios`, `context`, `links`, `proposal` (`proposed_by`, `options`, `preference` — only when proposed) |
-| feature | `description`, `test_scenarios`, `context`, `links` |
+| project | `context`, `repo`, `tags` |
+| requirement | `description`, `test_scenarios`, `context`, `links`, `tags`, `proposal` (`proposed_by`, `options`, `preference` — only when proposed) |
+| feature | `description`, `test_scenarios`, `context`, `links`, `tags` |
 | action | `notes`, `source_link`, `recipients`, `trigger` |
 | context entry | `point` (required), `from`, `link` |
 
 `test_scenarios` is a list of `{given, when, then}`. Context entries attach to the most specific relevant node, max ~5 per node; outdated entries are rewritten or deleted.
+
+## Tags
+
+- **What:** `tags` in a project's, requirement's or feature's `detail_yaml` — a list of short lowercase labels (letters, digits, `:` `_` `-`; up to 10). Free-form: any new use needs no design work.
+- **Reserved tags** (tools act on them):
+  - `work` / `personal`: which machine runs it (work computer or Mac). Set on the project.
+  - `risk:low` / `risk:high`: whether automation may run it. Anything touching production is `risk:high`.
+  - `bug`: a fix to something already built.
+  - Only one of each pair may sit on one item.
+- **Inheritance:** an item's effective tags = its own + its requirement's + its project's. For `work`/`personal` and `risk:low`/`risk:high` the most specific wins (feature over requirement over project). No `work`/`personal` anywhere → runs nowhere. No risk tag anywhere → `risk:high`.
+- **Set tags:** `get_node`, then `update_node` with the full `detail_yaml` plus the `tags` list (empty or absent = no tags). Tag edits never queue the req-tidier.
+- **Read tags:** `get_node` returns `tags` (own), `effective_tags`, `runs_on` (`work` / `personal` / `nowhere`) and `risk`.
+- **Filter by tag:** put `tag:<name>` in the `search` text, e.g. `tag:bug`, `tag:work tag:risk:low`, or `battery tag:bug`. Several tags must all match (effective tags). Tags alone list every matching item; actions have no tags.
+- `merge_nodes` keeps the target's tags; add the source's by hand if needed.
 
 ## Classification rules (all channels)
 
@@ -45,7 +59,8 @@ Input comes from two channels only: this chat, and emails or screenshots Steven 
 3. Someone's idea or options → **requirement** with status `proposed`.
 4. Background information → **context** on the most relevant node.
 5. Existing related content: add if no conflict; overwrite with the latest if it conflicts.
-6. Needs an email reply → action with `agent = email-drafter`. Key points discussed with a person → a one- or two-sentence update to that contact's card (reference of past exchanges only). Cards come only from chat and PA Gmail (schen0678pa@gmail.com) input, never from drafts or sent mail.
+6. A small fix to something already built → a **feature** (or requirement) tagged `bug`, under what it fixes.
+7. Needs an email reply → action with `agent = email-drafter`. Key points discussed with a person → a one- or two-sentence update to that contact's card (reference of past exchanges only). Cards come only from chat and PA Gmail (schen0678pa@gmail.com) input, never from drafts or sent mail.
 
 ## Confirmation rules
 

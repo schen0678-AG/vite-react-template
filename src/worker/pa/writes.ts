@@ -7,7 +7,9 @@
 
 import { nextCode } from "./codes";
 import { getDraft, getNode, parseRef, type Ref } from "./queries";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { checkSensitive } from "./sensitive";
+import { conflictingPairs, tagsFromYaml } from "./tags";
 import { refreshContentHash } from "./tidy";
 import { validate, type FieldError, type SchemaType } from "./validate";
 
@@ -153,6 +155,13 @@ function throwIfErrors(errors: FieldError[]) {
   if (errors.length) throw new WriteError("Validation failed", errors);
 }
 
+/** Reserved tag pairs (work/personal, risk:low/risk:high) may not both sit on one item. */
+function checkTags(errors: FieldError[], data: Record<string, unknown> | undefined) {
+  for (const [a, b] of conflictingPairs(tagsFromYaml(data))) {
+    errors.push({ field: "detail_yaml.tags", reason: `${a} and ${b} can't both be set on one item — keep one` });
+  }
+}
+
 async function nextSortOrder(db: D1Database, userId: string, parentId: number | null): Promise<number> {
   const row = await db
     .prepare(
@@ -234,6 +243,7 @@ export async function createNode(db: D1Database, userId: string, input: CreateNo
   }
   checkText(errors, { title: input.title, summary: input.summary });
   const yamlData = checkYaml(errors, input.type, input.detail_yaml ?? "");
+  checkTags(errors, yamlData);
   if (hasProposal(yamlData) && status !== "proposed") {
     errors.push({ field: "detail_yaml.proposal", reason: "only allowed when status is proposed" });
   }
@@ -246,8 +256,8 @@ export async function createNode(db: D1Database, userId: string, input: CreateNo
   const inserted = await db
     .prepare(
       `INSERT INTO nodes (user_id, code, parent_id, type, title, summary, detail_yaml, status, impl,
-                          agent, agent_status, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                          agent, agent_status, sort_order, tags)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     )
     .bind(
       userId,
@@ -262,6 +272,7 @@ export async function createNode(db: D1Database, userId: string, input: CreateNo
       agent,
       agent ? "pending" : null,
       sortOrder,
+      JSON.stringify(tagsFromYaml(yamlData)),
     )
     .first<{ id: number }>();
 
@@ -290,6 +301,7 @@ export async function updateNode(db: D1Database, userId: string, input: UpdateNo
   }
   checkText(errors, { title: input.title, summary: input.summary });
   const newYaml = checkYaml(errors, node.type, input.detail_yaml);
+  checkTags(errors, newYaml);
   const finalStatus = input.status ?? node.status;
   const stored = validate(node.type, node.detail_yaml);
   const finalYaml = input.detail_yaml !== undefined ? newYaml : stored.ok ? stored.data : undefined;
@@ -309,7 +321,10 @@ export async function updateNode(db: D1Database, userId: string, input: UpdateNo
   };
   if (input.title !== undefined) set("title", input.title.trim());
   if (input.summary !== undefined) set("summary", input.summary.trim());
-  if (input.detail_yaml !== undefined) set("detail_yaml", input.detail_yaml);
+  if (input.detail_yaml !== undefined) {
+    set("detail_yaml", input.detail_yaml);
+    set("tags", JSON.stringify(tagsFromYaml(newYaml)));
+  }
   if (input.status !== undefined) set("status", input.status);
   if (input.impl !== undefined) set("impl", input.impl);
   if (input.agent !== undefined) {
@@ -325,6 +340,25 @@ export async function updateNode(db: D1Database, userId: string, input: UpdateNo
     .run();
   await refreshContentHash(db, userId, node.id);
   return { node: await loadNode(db, userId, node.code), warnings: [] as string[] };
+}
+
+/**
+ * Set a node's tags (website editor). Rewrites the `tags:` key of the stored
+ * detail_yaml and saves it through updateNode, so validation is shared. An
+ * empty list removes the key.
+ */
+export async function setNodeTags(db: D1Database, userId: string, id: IdOrCode, tags: string[]) {
+  const node = await findNode(db, userId, id);
+  let data: Record<string, unknown> = {};
+  if (node.detail_yaml?.trim()) {
+    const parsed = parseYaml(node.detail_yaml) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) data = parsed as Record<string, unknown>;
+  }
+  const clean = [...new Set(tags.map((t) => t.trim().toLowerCase()).filter(Boolean))];
+  if (clean.length) data.tags = clean;
+  else delete data.tags;
+  const yaml = Object.keys(data).length ? stringifyYaml(data, { lineWidth: 0 }) : "";
+  return updateNode(db, userId, { id: node.code, detail_yaml: yaml });
 }
 
 export async function moveNode(db: D1Database, userId: string, id: IdOrCode, newParentId: IdOrCode) {

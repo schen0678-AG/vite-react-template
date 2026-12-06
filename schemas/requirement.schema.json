@@ -65,6 +65,16 @@
           "type": "string"
         }
       }
+    },
+    "tags": {
+      "type": "array",
+      "maxItems": 10,
+      "uniqueItems": true,
+      "description": "Short lowercase labels. Reserved: work / personal (which machine runs it), risk:low / risk:high (whether automation may run it), bug (a fix to something already built). Inherited from project to requirement to feature.",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9:_-]{0,31}$"
+      }
     }
   }
 }

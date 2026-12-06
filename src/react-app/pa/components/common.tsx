@@ -49,6 +49,22 @@ export function PriorityBadge({ priority }: { priority: Priority }) {
   );
 }
 
+/** A tag; inherited ones (from the requirement or project) are dashed. */
+export function TagChip({ tag, inherited = false }: { tag: string; inherited?: boolean }) {
+  return (
+    <span
+      title={inherited ? "Inherited" : undefined}
+      className={cn(
+        badge,
+        "font-mono tracking-tight",
+        inherited ? "border border-dashed border-border text-muted-foreground" : "bg-muted text-foreground",
+      )}
+    >
+      {tag}
+    </span>
+  );
+}
+
 /* ── Text with clickable codes ─────────────────────────────── */
 
 const CODE_RE = /\b((?:PRJ|REQ|FEA|ACT)-\d{3,})\b/g;

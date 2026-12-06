@@ -1,0 +1,145 @@
+<title>Agenlytics Tags</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: one reading column; the inheritance example is the only boxed figure. */
+  :root {
+    --bg: #f7f8f7;
+    --surface: #ffffff;
+    --fg: #1c2321;
+    --muted: #5b6662;
+    --line: #dde2df;
+    --accent: #2f6f62;
+    --accent-soft: #e3efeb;
+    --chip: #eceeed;
+    --sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141917; --surface: #1b2220; --fg: #e4e9e6; --muted: #9aa7a2; --line: #2c3532;
+      --accent: #7cc4b2; --accent-soft: #1f322d; --chip: #26302d; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #141917; --surface: #1b2220; --fg: #e4e9e6; --muted: #9aa7a2; --line: #2c3532;
+    --accent: #7cc4b2; --accent-soft: #1f322d; --chip: #26302d; color-scheme: dark;
+  }
+  body { background: var(--bg); color: var(--fg); font: 16px/1.6 var(--sans); }
+  main {
+    max-width: 44rem; margin: 0 auto;
+    padding-block: 2.5rem 4rem;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: grid; gap: 2.25rem;
+  }
+  header p { margin: .25rem 0 0; color: var(--muted); }
+  .eyebrow { font: 500 .75rem/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
+  h1 { font-size: 2rem; line-height: 1.2; margin: .5rem 0 0; text-wrap: balance; font-weight: 600; }
+  h2 { font-size: 1.2rem; margin: 0 0 .6rem; font-weight: 600; text-wrap: balance; }
+  section > p { margin: 0 0 .75rem; }
+  section > p:last-child { margin-bottom: 0; }
+  code, .tag { font-family: var(--mono); font-size: .88em; }
+  .tag { display: inline-block; padding: .05rem .45rem; border-radius: 4px; background: var(--chip); white-space: nowrap; }
+  .tag.inh { background: transparent; border: 1px dashed var(--line); color: var(--muted); }
+  .tag.win { background: var(--accent-soft); color: var(--accent); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+  th, td { text-align: left; padding: .55rem .75rem .55rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: .75rem; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+  ul { margin: 0; padding-left: 1.2rem; display: grid; gap: .35rem; }
+  .figure { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.1rem; display: grid; gap: .6rem; }
+  .level { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: .75rem; align-items: baseline; }
+  .level .who { font: 500 .8rem var(--mono); color: var(--muted); }
+  .level .tags { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .result { border-top: 1px solid var(--line); padding-top: .6rem; }
+  .note { font-size: .9rem; color: var(--muted); }
+  pre { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; overflow-x: auto; font: .85rem/1.5 var(--mono); }
+  footer { font-size: .85rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 1rem; }
+  @media (max-width: 420px) { .level { grid-template-columns: 1fr; gap: .2rem; } }
+</style>
+
+<main>
+  <header>
+    <div class="eyebrow">REQ-015 · Handover</div>
+    <h1>Tags in Agenlytics</h1>
+    <p>One tag field on projects, requirements and features. It covers bugs, the work/personal machine split and automation risk, so none of them needs its own module.</p>
+  </header>
+
+  <section>
+    <h2>What a tag is</h2>
+    <p>A tag is a short lowercase label: letters, digits and <code>:</code> <code>_</code> <code>-</code>, up to 32 characters. An item can have up to 10. Tags are free-form, so a new use needs no design work. A few are reserved because tools act on them.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Tag</th><th>Meaning</th><th>Used by</th></tr></thead>
+        <tbody>
+          <tr><td><span class="tag">work</span> <span class="tag">personal</span></td><td>Which machine runs it: the work computer or the Mac. Set on the project.</td><td>Orchestrator (REQ-014)</td></tr>
+          <tr><td><span class="tag">risk:low</span> <span class="tag">risk:high</span></td><td>Whether automation may run it. Anything touching production is <span class="tag">risk:high</span>.</td><td>Orchestrator (REQ-014)</td></tr>
+          <tr><td><span class="tag">bug</span></td><td>A fix to something already built.</td><td>Filtering, reporting</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Only one tag of each reserved pair may sit on the same item. Saving both is refused.</p>
+  </section>
+
+  <section>
+    <h2>Inheritance</h2>
+    <p>A feature's effective tags are its own, plus its requirement's, plus its project's. For a reserved pair, the most specific level wins.</p>
+    <div class="figure" aria-label="Inheritance example">
+      <div class="level"><span class="who">PRJ project</span><span class="tags"><span class="tag">work</span><span class="tag">risk:low</span></span></div>
+      <div class="level"><span class="who">REQ requirement</span><span class="tags"><span class="note">no tags of its own</span></span></div>
+      <div class="level"><span class="who">FEA feature</span><span class="tags"><span class="tag">risk:high</span><span class="tag">bug</span></span></div>
+      <div class="level result"><span class="who">effective</span><span class="tags"><span class="tag win">work</span><span class="tag win">risk:high</span><span class="tag win">bug</span></span></div>
+    </div>
+    <ul>
+      <li>No <span class="tag">work</span> or <span class="tag">personal</span> anywhere above an item: it <strong>runs nowhere</strong>.</li>
+      <li>No risk tag anywhere: it counts as <span class="tag">risk:high</span>.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Setting tags</h2>
+    <p><strong>On the website:</strong> open the item under Projects and click the tag line under its summary. Type tags separated by commas, then save. Inherited tags show dashed beside the item's own, with "Runs on" and "Risk" below them.</p>
+    <p><strong>In chat or from Claude Code:</strong> tags are a <code>tags</code> list in the item's YAML detail. Read the item first, then send the full YAML back with the list changed:</p>
+    <pre>context:
+  - point: "Everything related to CBS project integration"
+    from: seed
+tags: [work, risk:low]</pre>
+    <p class="note">Changing tags never queues the requirement tidier. When two items are merged, the target keeps its own tags.</p>
+  </section>
+
+  <section>
+    <h2>Filtering by tag</h2>
+    <ul>
+      <li><strong>In search:</strong> add <code>tag:&lt;name&gt;</code> to the search words, for example <code>tag:bug</code>, <code>tag:work tag:risk:low</code> or <code>battery tag:bug</code>. Every listed tag must match, inherited ones included. Tags alone list every matching item. Actions have no tags.</li>
+      <li><strong>On the website:</strong> pick a tag in the "All tags" menu above the project tree. Matching items stay visible, along with the projects and requirements above them.</li>
+      <li><strong>On one item:</strong> opening an item shows <code>tags</code>, <code>effective_tags</code>, <code>runs_on</code> (work, personal or nowhere) and <code>risk</code>.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Current project tags</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Tags</th><th>Projects</th></tr></thead>
+        <tbody>
+          <tr><td><span class="tag">work</span> <span class="tag">risk:low</span></td><td>PRJ-005 Data Integration Proof of Concept</td></tr>
+          <tr><td><span class="tag">work</span></td><td>PRJ-003 Data Migration Toolkit, PRJ-004 Self-serve Data Analytics, PRJ-006 Finance Data Mapping Tool</td></tr>
+          <tr><td><span class="tag">personal</span> <span class="tag">risk:low</span></td><td>PRJ-007 Personal Assistant</td></tr>
+          <tr><td><span class="tag">personal</span></td><td>PRJ-001 UP Power, PRJ-002 Smart Home, PRJ-008 Multi-agent Supply Chain Management, PRJ-009 Nebulas Energy, PRJ-010 Marketing Agent, PRJ-011 Rental Property (Glen Waverley)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>Where it lives</h2>
+    <ul>
+      <li>The YAML <code>tags</code> list is the source of truth. A copy in the <code>nodes.tags</code> column (migration <code>0007_tags.sql</code>) keeps filters fast.</li>
+      <li>Rules: <code>src/worker/pa/tags.ts</code>. Writes: <code>writes.ts</code>. Reads: <code>queries.ts</code>. Website route: <code>PUT /api/pa/nodes/:ref/tags</code>.</li>
+      <li>The MCP tool definitions are unchanged, so claude.ai keeps its existing approvals. <code>test/pa/tool-defs.test.ts</code> fails if any definition changes.</li>
+    </ul>
+  </section>
+
+  <footer>Built for FEA-031 on 6 December 2026. Design: "Tags in Agenlytics" (Claude Docs).</footer>
+</main>

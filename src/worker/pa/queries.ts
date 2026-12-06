@@ -4,6 +4,7 @@
 
 import { parse } from "yaml";
 import { buildMailto } from "./outbox";
+import { parseTags, splitTagQuery, tagInfo } from "./tags";
 
 type Row = Record<string, unknown>;
 
@@ -165,6 +166,10 @@ export async function search(
   text: string,
   opts: { type?: SearchType; includeClosed?: boolean } = {},
 ) {
+  // `tag:<name>` tokens filter nodes by effective tags (AND); the rest is the text query.
+  const { text: words, tags: wantTags } = splitTagQuery(text);
+  const query = text;
+  text = words;
   const hits = new Map<string, number>(); // "node:12" → rank order
   const addHits = (rows: Row[]) => {
     for (const r of rows) {
@@ -218,20 +223,29 @@ export async function search(
   };
 
   const wantNodes = !opts.type || opts.type !== "action";
-  const wantActions = !opts.type || opts.type === "action";
+  // Tags exist only on nodes, so a tag filter leaves actions out.
+  const wantActions = (!opts.type || opts.type === "action") && !wantTags.length;
+  const tagsOnly = wantTags.length > 0 && !text;
 
-  if (wantNodes && nodeIds.length) {
+  if (wantNodes && (nodeIds.length || tagsOnly)) {
     const typeFilter = opts.type ? `AND n.type = '${opts.type}'` : "";
     const closedFilter = opts.includeClosed ? "" : "AND n.status <> 'implemented'";
-    const res = await db
-      .prepare(
-        `SELECT ${NODE_COLS} FROM nodes n ${NODE_JOINS}
-         WHERE n.user_id = ? AND n.deleted_at IS NULL ${typeFilter} ${closedFilter}
-           AND n.id IN (SELECT value FROM json_each(?))`,
-      )
-      .bind(userId, JSON.stringify(nodeIds))
-      .all<NodeSummary>();
-    const rows = res.results.sort((a, b) => rank("node", a.id) - rank("node", b.id));
+    const idFilter = tagsOnly ? "" : "AND n.id IN (SELECT value FROM json_each(?))";
+    const stmt = db.prepare(
+      `SELECT ${NODE_COLS}, n.tags AS _tags, p.tags AS _ptags, g.tags AS _gtags FROM nodes n ${NODE_JOINS}
+       WHERE n.user_id = ? AND n.deleted_at IS NULL ${typeFilter} ${closedFilter} ${idFilter}
+       ORDER BY n.updated_at DESC LIMIT 200`,
+    );
+    const res = await (tagsOnly ? stmt.bind(userId) : stmt.bind(userId, JSON.stringify(nodeIds))).all<
+      NodeSummary & { _tags: string; _ptags: string | null; _gtags: string | null }
+    >();
+    const rows = res.results
+      .map(({ _tags, _ptags, _gtags, ...r }) => {
+        const info = tagInfo(_tags, _ptags, _gtags);
+        return { ...r, tags: info.tags, effective_tags: info.effective_tags };
+      })
+      .filter((r) => wantTags.every((t) => r.effective_tags.includes(t)));
+    if (!tagsOnly) rows.sort((a, b) => rank("node", a.id) - rank("node", b.id));
     for (const r of rows) groups[`${r.type}s` as "projects" | "requirements" | "features"].push(r);
   }
 
@@ -250,7 +264,7 @@ export async function search(
 
   const total =
     groups.projects.length + groups.requirements.length + groups.features.length + groups.actions.length;
-  return { query: text, total, ...groups };
+  return { query, total, ...groups };
 }
 
 /* ── tree (website) ───────────────────────────────────────── */
@@ -266,6 +280,8 @@ export interface TreeNode {
   agent_status: string | null;
   open_actions: number;
   updated_at: string;
+  tags: string[];
+  effective_tags: string[];
   children: TreeNode[];
 }
 
@@ -274,6 +290,7 @@ export async function getTree(db: D1Database, userId: string, opts: { includeImp
   const res = await db
     .prepare(
       `SELECT n.id, n.parent_id, n.code, n.type, n.title, n.summary, n.status, n.impl, n.agent_status, n.updated_at,
+              n.tags,
               (SELECT count(*) FROM actions a WHERE a.user_id = n.user_id AND a.related_node_id = n.id
                  AND a.deleted_at IS NULL AND a.status = 'open') AS open_actions
        FROM nodes n
@@ -281,10 +298,15 @@ export async function getTree(db: D1Database, userId: string, opts: { includeImp
        ORDER BY n.sort_order, n.id`,
     )
     .bind(userId)
-    .all<TreeNode & { parent_id: number | null }>();
+    .all<Omit<TreeNode, "tags" | "effective_tags"> & { parent_id: number | null; tags: string }>();
   const byId = new Map<number, TreeNode>();
   for (const row of res.results) {
-    const node: TreeNode & { parent_id?: number | null } = { ...row, children: [] };
+    const node: TreeNode & { parent_id?: number | null } = {
+      ...row,
+      tags: parseTags(row.tags),
+      effective_tags: [],
+      children: [],
+    };
     delete node.parent_id;
     byId.set(row.id, node);
   }
@@ -294,6 +316,11 @@ export async function getTree(db: D1Database, userId: string, opts: { includeImp
     if (row.parent_id === null) projects.push(node);
     else byId.get(row.parent_id)?.children.push(node); // parent hidden → child hidden too
   }
+  const inherit = (node: TreeNode, ancestors: string[][]) => {
+    node.effective_tags = tagInfo(node.tags, ancestors[0], ancestors[1]).effective_tags;
+    for (const child of node.children) inherit(child, [node.tags, ...ancestors]);
+  };
+  for (const p of projects) inherit(p, []);
   return { projects };
 }
 
@@ -307,7 +334,7 @@ export async function getNode(db: D1Database, userId: string, idOrCode: string |
   const where = ref.by === "id" ? "n.id = ?" : "n.code = ?";
   const node = await db
     .prepare(
-      `SELECT n.*, p.code AS parent_code, ${NODE_PROJECT} AS project
+      `SELECT n.*, p.code AS parent_code, ${NODE_PROJECT} AS project, p.tags AS _ptags, g.tags AS _gtags
        FROM nodes n ${NODE_JOINS}
        WHERE n.user_id = ? AND n.deleted_at IS NULL AND ${where}`,
     )
@@ -338,11 +365,15 @@ export async function getNode(db: D1Database, userId: string, idOrCode: string |
       .bind(userId, node.id),
   ]);
 
+  const tags = tagInfo(node.tags, node._ptags, node._gtags);
   delete node.user_id;
   delete node.deleted_at;
+  delete node._ptags;
+  delete node._gtags;
   return {
     kind: "node" as const,
     ...node,
+    ...tags,
     children: children.results,
     attachments: attachments.results,
     related_actions: actions.results,

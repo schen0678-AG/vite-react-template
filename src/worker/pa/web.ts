@@ -9,7 +9,7 @@ import { buildEml } from "./outbox";
 import { getContext, getDraft, getTree, listDrafts, parseRef } from "./queries";
 import { sessionUser } from "./session";
 import { ToolError, executeTool } from "./tools";
-import { WriteError, createNode } from "./writes";
+import { WriteError, createNode, setNodeTags } from "./writes";
 import { registerChatRoutes } from "./chat";
 import { AGENT_NAME_RE, issueToken, revokeToken } from "./agents";
 
@@ -193,6 +193,19 @@ export function buildPaWeb() {
   web.post("/nodes/:ref/move", async (c) =>
     tool(c, "move_node", { id: ref(c.req.param("ref")), new_parent_id: (await body(c)).new_parent_id }),
   );
+  // Tags editor (FEA-031). Not an MCP tool on purpose: MCP clients set tags in detail_yaml, and the
+  // tool definitions stay unchanged so claude.ai keeps its approvals.
+  web.put("/nodes/:ref/tags", async (c) => {
+    const tags = (await body(c)).tags;
+    if (!Array.isArray(tags) || !tags.every((t) => typeof t === "string")) {
+      return c.json({ error: "Validation failed", errors: [{ field: "tags", reason: "a list of strings" }] }, 400);
+    }
+    try {
+      return c.json(await setNodeTags(c.env.PA_DB, c.get("userId"), ref(c.req.param("ref")), tags));
+    } catch (err) {
+      return errorResponse(c, err);
+    }
+  });
   web.delete("/nodes/:ref", (c) => tool(c, "delete_node", { id: ref(c.req.param("ref")) }));
   web.post("/nodes/:ref/restore", (c) => tool(c, "restore_node", { id: ref(c.req.param("ref")) }));
 

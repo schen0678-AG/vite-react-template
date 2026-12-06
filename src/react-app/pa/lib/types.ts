@@ -42,6 +42,10 @@ export interface TreeNode {
   agent_status: string | null;
   open_actions: number;
   updated_at: string;
+  /** The node's own tags (from detail_yaml). */
+  tags: string[];
+  /** Own + inherited tags; for work/personal and risk:low/risk:high the most specific wins. */
+  effective_tags: string[];
   children: TreeNode[];
 }
 
@@ -69,6 +73,10 @@ export interface NodeDetail {
   agent_status: string | null;
   last_error: string | null;
   updated_at: string;
+  tags: string[];
+  effective_tags: string[];
+  runs_on: "work" | "personal" | "nowhere";
+  risk: "risk:low" | "risk:high";
   children: { id: number; code: string; type: NodeType; title: string; summary: string; status: string }[];
   attachments: Attachment[];
   related_actions: { id: number; code: string; title: string; summary: string; priority: Priority; status: string }[];

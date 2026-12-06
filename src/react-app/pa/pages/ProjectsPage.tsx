@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import { toast } from "sonner";
 import { DetailFields } from "../components/DetailFields";
-import { CodeBadge, InlineText, StatusBadge } from "../components/common";
+import { CodeBadge, InlineText, StatusBadge, TagChip } from "../components/common";
 import { errorText, pa, useApi } from "../lib/api";
 import { parseDetail, stringifyDetail, type Detail } from "../lib/detail";
 import type { NodeDetail, NodeType, TreeNode } from "../lib/types";
@@ -23,6 +23,23 @@ const STATUSES: Record<NodeType, string[]> = {
 };
 
 /* ── Tree ──────────────────────────────────────────────────── */
+
+/** Every tag in use (own tags), sorted, for the filter. */
+function allTags(nodes: TreeNode[], out = new Set<string>()): string[] {
+  for (const n of nodes) {
+    n.tags.forEach((t) => out.add(t));
+    allTags(n.children, out);
+  }
+  return [...out].sort();
+}
+
+/** Nodes whose effective tags include `tag`, plus their ancestors so the tree stays navigable. */
+function filterByTag(nodes: TreeNode[], tag: string): TreeNode[] {
+  return nodes.flatMap((n) => {
+    const children = filterByTag(n.children, tag);
+    return n.effective_tags.includes(tag) || children.length ? [{ ...n, children }] : [];
+  });
+}
 
 function findPath(nodes: TreeNode[], code: string, path: string[] = []): string[] | null {
   for (const n of nodes) {
@@ -111,6 +128,9 @@ function TreeRow({
         <Link href={hrefFor(node.code)} className="min-w-0 flex-1 truncate text-sm">
           {node.title}
         </Link>
+        {node.tags.slice(0, 3).map((t) => (
+          <TagChip key={t} tag={t} />
+        ))}
         {node.status !== "active" && <StatusBadge status={node.status} />}
         {node.open_actions > 0 && (
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground" title="Open actions">
@@ -202,6 +222,38 @@ function MoveTo({ node, tree }: { node: NodeDetail; tree: TreeNode[] }) {
   );
 }
 
+/** Own tags (editable, comma-separated), inherited tags, and what they mean for automation. */
+function TagsField({ node, readOnly }: { node: NodeDetail; readOnly: boolean }) {
+  const inherited = node.effective_tags.filter((t) => !node.tags.includes(t));
+  const save = (text: string) =>
+    pa("PUT", `/nodes/${node.code}/tags`, { tags: text.split(/[,\s]+/).filter(Boolean) });
+  return (
+    <div className="mt-3 text-sm">
+      <InlineText
+        value={node.tags.join(", ")}
+        placeholder="Add tags, e.g. bug, risk:low"
+        readOnly={readOnly}
+        onSave={save}
+        display={
+          node.tags.length || inherited.length ? (
+            <span className="flex flex-wrap items-center gap-1">
+              {node.tags.map((t) => (
+                <TagChip key={t} tag={t} />
+              ))}
+              {inherited.map((t) => (
+                <TagChip key={t} tag={t} inherited />
+              ))}
+            </span>
+          ) : undefined
+        }
+      />
+      <p className="mt-1 text-xs text-muted-foreground">
+        Runs on: {node.runs_on} · Risk: {node.risk.replace("risk:", "")}
+      </p>
+    </div>
+  );
+}
+
 function NodePane({ code, tree }: { code: string; tree: TreeNode[] }) {
   const { readOnly } = useMe();
   const { data: node, error } = useApi<NodeDetail>(`/nodes/${code}`);
@@ -241,6 +293,8 @@ function NodePane({ code, tree }: { code: string; tree: TreeNode[] }) {
         readOnly={readOnly}
         onSave={(summary) => patch({ summary })}
       />
+
+      <TagsField node={node} readOnly={readOnly} />
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Select value={node.status} disabled={readOnly} aria-label="Status" onChange={(e) => patch({ status: e.target.value }).catch((err) => toast(errorText(err)))}>
@@ -369,8 +423,11 @@ export default function ProjectsPage() {
   const code = params.code?.toUpperCase();
   const [, navigate] = useLocation();
   const [showAll, setShowAll] = useState(false);
+  const [tag, setTag] = useState("");
   const { data } = useApi<{ projects: TreeNode[] }>(showAll ? "/tree?all=1" : "/tree");
-  const tree = data?.projects ?? [];
+  const fullTree = useMemo(() => data?.projects ?? [], [data]);
+  const tags = useMemo(() => allTags(fullTree), [fullTree]);
+  const tree = useMemo(() => (tag ? filterByTag(fullTree, tag) : fullTree), [fullTree, tag]);
   // Explicit open / closed choices; otherwise the selected item's branch is open.
   const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
   const dragging = useRef<TreeNode | null>(null);
@@ -400,11 +457,22 @@ export default function ProjectsPage() {
       <div className={cn(code && "hidden md:block")}>
         <div className="mb-3 flex items-center justify-between">
           <h1 className="text-sm font-semibold">Projects</h1>
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Checkbox checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
-            Show implemented
-          </label>
+          <div className="flex items-center gap-3">
+            <Select value={tag} aria-label="Filter by tag" onChange={(e) => setTag(e.target.value)} className="h-7 text-xs">
+              <option value="">All tags</option>
+              {tags.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </Select>
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Checkbox checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+              Show implemented
+            </label>
+          </div>
         </div>
+        {tag && tree.length === 0 && <p className="py-2 text-sm text-muted-foreground">Nothing tagged {tag}.</p>}
         <ul className="-mx-1">
           {tree.map((p) => (
             <TreeRow
@@ -438,7 +506,7 @@ export default function ProjectsPage() {
             <Link href="/assistant/projects" className="mb-4 inline-block text-sm text-muted-foreground md:hidden">
               ← Projects
             </Link>
-            <NodePane code={code} tree={tree} />
+            <NodePane code={code} tree={fullTree} />
           </>
         ) : (
           <p className="py-10 text-sm text-muted-foreground">Select a project, requirement or feature.</p>
