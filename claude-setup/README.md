@@ -14,10 +14,20 @@ The existing settings are kept. Before the first change, a backup is saved as `s
 
 ## Run
 
+On any machine, no repo needed:
+
+```bash
+curl -fsSL https://agenlytics.ai/setup/install.sh | sh
+```
+
+Or from a checkout of this repo:
+
 ```bash
 git pull
 node claude-setup/install.mjs
 ```
+
+`npm run build` packs this folder into `dist/client/setup/` (`claude-setup.tgz` + `install.sh`, by `scripts/build-setup-pack.mjs`), so every deploy publishes the current skills. After editing a skill here: build, deploy, then re-run the install on each machine.
 
 The script is safe to re-run. A second run prints "Nothing to change". Start a new Claude Code session afterwards.
 

@@ -28,10 +28,16 @@ Use when Steven says something like "plan FEA-001", "做 FEA-003 的 planning", 
    ```
    Replace an older `Plan:` entry for the same node instead of adding a second one. Do not change status unless Steven asks.
 6. **Report** in one or two lines: the plan's title, the link, and what Steven needs to do next.
+7. **Offer execution.** Check the saved plan's Readiness line:
+   - `Ready for execution`: ask Steven one short question, "Start execution of <code> now?", as a plain chat question (not AskUserQuestion; he is often on his phone or remote).
+     - Yes: invoke the `phase-executor` skill with the same code (Skill tool, args = the code) in this session. phase-executor then runs its own gate and steps exactly as written.
+     - No, or anything other than a clear yes: stop, as before.
+   - `Draft - n open questions`: do not offer execution. List the open questions, numbered, and stop.
+   Approving the plan in plan mode is not a yes to execution; always ask this question separately.
 
 ## Rules
 
-- Planning only: write no code, deploy nothing, change no cloud resources.
+- Planning only: phase-planner itself writes no code, deploys nothing and changes no cloud resources. Execution happens only through phase-executor, after Steven says yes in step 7.
 - One phase per run. If the plan seems to need work from another phase, note it as a dependency question; do not plan it.
 - The phase tab's acceptance criteria are the definition of done; every plan step should trace to one of them.
 - **Language:** every formal document is in English only: the plan doc, the plan file, and anything the plan says to produce (design docs, code, comments, diagrams, HTML, README, commit messages). This holds even when the source design doc or Steven's messages are in Chinese. Use another language only where a deliverable explicitly requires it, and state that requirement in the plan.
