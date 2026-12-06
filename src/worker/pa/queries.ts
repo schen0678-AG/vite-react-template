@@ -40,6 +40,28 @@ export interface ActionSummary {
   agent_status: string | null;
   last_error: string | null;
   updated_at: string;
+  /** Open co-review flags (FEA-061); present only when there are some. */
+  review_flags?: ReviewFlag[];
+}
+
+/** A co-review flag the Solar Domain Expert left on an item (FEA-061). */
+export interface ReviewFlag {
+  id: number;
+  reason: string;
+  decision_point: string;
+  raised_by: string | null;
+  created_at: string;
+}
+
+const FLAG_COLS = "id, reason, decision_point, raised_by, created_at";
+
+async function flagsOf(db: D1Database, userId: string, type: "action" | "node", id: unknown): Promise<ReviewFlag[]> {
+  return (
+    await db
+      .prepare(`SELECT ${FLAG_COLS} FROM review_flags WHERE user_id = ? AND target_type = ? AND target_id = ? AND status = 'open' ORDER BY id`)
+      .bind(userId, type, id as number)
+      .all<ReviewFlag>()
+  ).results;
 }
 
 /* ── SQL fragments ─────────────────────────────────────────── */
@@ -366,6 +388,7 @@ export async function getNode(db: D1Database, userId: string, idOrCode: string |
   ]);
 
   const tags = tagInfo(node.tags, node._ptags, node._gtags);
+  const flags = node.type === "requirement" ? await flagsOf(db, userId, "node", node.id) : [];
   delete node.user_id;
   delete node.deleted_at;
   delete node._ptags;
@@ -377,6 +400,7 @@ export async function getNode(db: D1Database, userId: string, idOrCode: string |
     children: children.results,
     attachments: attachments.results,
     related_actions: actions.results,
+    ...(flags.length ? { review_flags: flags } : {}),
   };
 }
 
@@ -398,9 +422,10 @@ async function getAction(db: D1Database, userId: string, ref: Ref) {
     )
     .bind(userId, action.id)
     .all();
+  const flags = await flagsOf(db, userId, "action", action.id);
   delete action.user_id;
   delete action.deleted_at;
-  return { kind: "action" as const, ...action, attachments: attachments.results };
+  return { kind: "action" as const, ...action, attachments: attachments.results, ...(flags.length ? { review_flags: flags } : {}) };
 }
 
 /* ── list_actions ──────────────────────────────────────────── */
@@ -442,7 +467,19 @@ export async function listActions(
     )
     .bind(...binds)
     .all<ActionSummary>();
-  return { actions: res.results };
+  const flags = (
+    await db
+      .prepare(`SELECT target_id, ${FLAG_COLS} FROM review_flags WHERE user_id = ? AND target_type = 'action' AND status = 'open' ORDER BY id`)
+      .bind(userId)
+      .all<ReviewFlag & { target_id: number }>()
+  ).results;
+  if (!flags.length) return { actions: res.results };
+  return {
+    actions: res.results.map((a) => {
+      const own = flags.filter((f) => f.target_id === a.id).map((f): ReviewFlag => ({ id: f.id, reason: f.reason, decision_point: f.decision_point, raised_by: f.raised_by, created_at: f.created_at }));
+      return own.length ? { ...a, review_flags: own } : a;
+    }),
+  };
 }
 
 /* ── Outbox (drafts) ───────────────────────────────────────── */

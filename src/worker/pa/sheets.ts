@@ -252,12 +252,15 @@ async function agentId(db: D1Database, userId: string, name: string): Promise<nu
 export async function listSheets(db: D1Database, userId: string) {
   const rows = (
     await db
-      .prepare("SELECT * FROM customer_sheets WHERE user_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC")
+      .prepare(
+        `SELECT s.*, (SELECT g.id FROM presale_guides g WHERE g.customer_sheet_id = s.id AND g.user_id = s.user_id AND g.deleted_at IS NULL) AS guide_id
+         FROM customer_sheets s WHERE s.user_id = ? AND s.deleted_at IS NULL ORDER BY s.updated_at DESC, s.id DESC`,
+      )
       .bind(userId)
-      .all<SheetRow>()
+      .all<SheetRow & { guide_id: number | null }>()
   ).results;
   return {
-    sheets: rows.map((r) => ({ id: r.id, customer: r.customer, updated_at: r.updated_at, ...counts(sheetOf(r)) })),
+    sheets: rows.map((r) => ({ id: r.id, customer: r.customer, updated_at: r.updated_at, guide_id: r.guide_id, ...counts(sheetOf(r)) })),
   };
 }
 

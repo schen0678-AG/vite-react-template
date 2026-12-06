@@ -257,10 +257,18 @@ function parseTurns(raw: unknown): ChatTurn[] | string {
 }
 
 let clientFactory = (env: Env): ChatClient => new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+let scriptedClient = false;
 
 /** Tests swap in a scripted client. */
 export function setChatClientFactory(factory: (env: Env) => ChatClient) {
   clientFactory = factory;
+  scriptedClient = true;
+}
+
+/** The client co-review (FEA-061) uses; null when no API key is configured. */
+export function reviewClient(env: Env): ChatClient | null {
+  if (!scriptedClient && !env.ANTHROPIC_API_KEY) return null;
+  return clientFactory(env);
 }
 
 export function registerChatRoutes(web: Hono<PaEnv>) {

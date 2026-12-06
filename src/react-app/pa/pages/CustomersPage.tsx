@@ -45,6 +45,7 @@ interface SheetSummary {
   confirmed: number;
   unknown: number;
   open_questions: number;
+  guide_id?: number | null;
 }
 interface SheetView extends SheetSummary {
   sheet: Sheet;
@@ -72,6 +73,7 @@ function SheetList() {
               <span className="text-xs text-muted-foreground">
                 {s.confirmed} confirmed · {s.open_questions} open {s.open_questions === 1 ? "question" : "questions"}
               </span>
+              {s.guide_id && <span className="rounded-[5px] bg-accent-soft px-1.5 py-px text-[11px] font-medium text-accent">pre-sale guide</span>}
               <span className="ml-auto text-xs text-muted-foreground">{shortDate(s.updated_at)}</span>
             </Card>
           </Link>
@@ -163,6 +165,9 @@ function SheetDetail({ id }: { id: number }) {
           <h1 className="text-lg font-semibold">{data.customer}</h1>
         )}
         <span className="text-xs text-muted-foreground">updated {shortDate(data.updated_at)}</span>
+        <Link href={`/assistant/customers/${id}/guide`} className="text-sm text-accent hover:underline">
+          Pre-sale guide
+        </Link>
         {!readOnly && (
           <div className="ml-auto flex gap-2">
             {editing ? (

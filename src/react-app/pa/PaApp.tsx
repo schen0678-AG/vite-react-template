@@ -16,6 +16,7 @@ import ProjectsPage from "./pages/ProjectsPage";
 import ActionsPage from "./pages/ActionsPage";
 import OutboxPage from "./pages/OutboxPage";
 import CustomersPage from "./pages/CustomersPage";
+import GuidePage from "./pages/GuidePage";
 import PlanPage from "./pages/PlanPage";
 import SettingsPage from "./pages/SettingsPage";
 
@@ -198,6 +199,7 @@ export default function PaApp() {
               <Route path="/assistant/projects/:code" component={ProjectsPage} />
               <Route path="/assistant/actions" component={ActionsPage} />
               <Route path="/assistant/customers" component={CustomersPage} />
+              <Route path="/assistant/customers/:id/guide" component={GuidePage} />
               <Route path="/assistant/customers/:id" component={CustomersPage} />
               <Route path="/assistant/outbox" component={OutboxPage} />
               <Route path="/assistant/settings" component={SettingsPage} />

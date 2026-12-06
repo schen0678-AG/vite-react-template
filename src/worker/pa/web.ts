@@ -22,6 +22,8 @@ import {
 } from "./agents";
 import { SkillError, allowResubmit, approveProposal, listSkills, rejectProposal, removeSkill } from "./skills";
 import { deleteSheet, editSheet, getSheet, listSheets } from "./sheets";
+import { deleteGuide, getGuide, getGuideForSheet, listGuides } from "./guides";
+import { dismissFlag, listFlags } from "./coreview";
 import { saveDraft } from "./writes";
 
 export type PaVars = {
@@ -526,6 +528,21 @@ export function buildPaWeb() {
       });
     }),
   );
+
+  /* Pre-sale guides (FEA-061): drafted by the Solar Domain Expert; Steven reads, downloads and deletes. No send route. */
+
+  web.get("/guides", async (c) => c.json(await listGuides(c.env.PA_DB, c.get("userId"))));
+  web.get("/guides/:id", sheetRoute((_c, db, userId, id) => getGuide(db, userId, id)));
+  web.delete("/guides/:id", sheetRoute((_c, db, userId, id) => deleteGuide(db, userId, id)));
+  web.get("/sheets/:id/guide", sheetRoute((_c, db, userId, id) => getGuideForSheet(db, userId, id)));
+
+  /* Co-review flags (FEA-061): only Steven dismisses; agents have no route or tool for it. */
+
+  web.get("/flags", async (c) => {
+    const status = c.req.query("status");
+    return c.json(await listFlags(c.env.PA_DB, c.get("userId"), status === "dismissed" || status === "all" ? status : "open"));
+  });
+  web.post("/flags/:id/dismiss", sheetRoute((_c, db, userId, id) => dismissFlag(db, userId, id)));
 
   /* Users (admin) */
 

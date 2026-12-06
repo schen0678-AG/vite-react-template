@@ -585,7 +585,36 @@ export function tidierTools(caller: AgentCaller): PaTool[] {
 }
 
 /** Every tool an agent token sees: its agent tools + the allowed PA tools. */
-export function toolsForAgent(caller: AgentCaller): PaTool[] {
+/** Called after an agent's successful write to an action or requirement (FEA-061 co-review). */
+export type AgentWriteHook = (write: { caller: string; target: { type: "action" | "node"; id: number } }) => void;
+
+const REVIEWED_FIELDS = ["title", "summary", "detail_yaml"];
+
+/**
+ * Wraps the PA write tools so the co-review hook sees each action or
+ * requirement another agent creates or rewrites. The write itself is
+ * unchanged; the hook only schedules the review.
+ */
+function withWriteHook(tools: PaTool[], caller: AgentCaller, onWrite?: AgentWriteHook): PaTool[] {
+  if (!onWrite) return tools;
+  return tools.map((t) => {
+    if (!["create_action", "update_action", "create_node", "update_node"].includes(t.name)) return t;
+    return {
+      ...t,
+      run: async (db, userId, args) => {
+        const result = (await t.run(db, userId, args)) as { action?: { id: number }; node?: { id: number; type: string } };
+        const changed = t.name.startsWith("create_") || REVIEWED_FIELDS.some((f) => (args as Record<string, unknown>)?.[f] !== undefined);
+        if (changed) {
+          if (result?.action?.id) onWrite({ caller: caller.name, target: { type: "action", id: result.action.id } });
+          else if (result?.node?.id && result.node.type === "requirement") onWrite({ caller: caller.name, target: { type: "node", id: result.node.id } });
+        }
+        return result;
+      },
+    };
+  });
+}
+
+export function toolsForAgent(caller: AgentCaller, onWrite?: AgentWriteHook): PaTool[] {
   if (caller.name === TIDIER) {
     return [
       ...agentTools(caller),
@@ -594,7 +623,7 @@ export function toolsForAgent(caller: AgentCaller): PaTool[] {
       ...PA_TOOLS.filter((t) => TIDIER_PA_TOOLS.has(t.name)),
     ];
   }
-  return [...agentTools(caller), ...skillTools(caller), ...PA_TOOLS.filter((t) => AGENT_PA_TOOLS.has(t.name))];
+  return [...agentTools(caller), ...skillTools(caller), ...withWriteHook(PA_TOOLS.filter((t) => AGENT_PA_TOOLS.has(t.name)), caller, onWrite)];
 }
 
 /* ── /agent-mcp ────────────────────────────────────────────── */
@@ -604,13 +633,18 @@ export const AGENT_MCP_PATH = "/agent-mcp";
 const unauthorized = () =>
   Response.json({ jsonrpc: "2.0", error: { code: -32001, message: "Unauthorized" }, id: null }, { status: 401 });
 
-export async function handleAgentMcp(req: Request, env: Env): Promise<Response> {
+export async function handleAgentMcp(
+  req: Request,
+  env: Env,
+  onWrite?: (userId: string, write: Parameters<AgentWriteHook>[0]) => void,
+): Promise<Response> {
   const auth = req.headers.get("Authorization") ?? "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
   const caller = token ? await resolveAgentToken(env.PA_DB, token) : null;
   if (!caller) return unauthorized();
   await touch(env.PA_DB, caller.agentId);
-  return handleMcp(req, env.PA_DB, caller.userId, toolsForAgent(caller));
+  const hook: AgentWriteHook | undefined = onWrite ? (w) => onWrite(caller.userId, w) : undefined;
+  return handleMcp(req, env.PA_DB, caller.userId, toolsForAgent(caller, hook));
 }
 
 // Re-exported so callers can tell tool errors apart.

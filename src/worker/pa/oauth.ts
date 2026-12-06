@@ -17,6 +17,8 @@ import {
 import type { Hono } from "hono";
 import { verifyGoogleIdToken } from "../auth";
 import { AGENT_MCP_PATH, handleAgentMcp } from "./agents";
+import { DEFAULT_MODEL, recordUsage, reviewClient } from "./chat";
+import { coReview } from "./coreview";
 import { handleMcp } from "./mcp";
 
 declare global {
@@ -87,7 +89,23 @@ export function withOAuth(app: Fetcher): Fetcher {
   return {
     fetch(req, env, ctx) {
       const url = new URL(req.url);
-      if (url.pathname === AGENT_MCP_PATH) return handleAgentMcp(req, env);
+      if (url.pathname === AGENT_MCP_PATH) {
+        // FEA-061: an agent's solar action or requirement is co-reviewed after the write.
+        return handleAgentMcp(req, env, (userId, write) => {
+          const client = reviewClient(env);
+          if (!client) return;
+          ctx.waitUntil(
+            coReview({
+              db: env.PA_DB,
+              userId,
+              write,
+              client,
+              model: DEFAULT_MODEL,
+              recordUsage: (model, usage) => recordUsage(env.PA_DB, userId, model, usage),
+            }).catch((err) => console.error("co-review failed", err)),
+          );
+        });
+      }
       const origin = url.origin;
       let provider = providers.get(origin);
       if (!provider) {

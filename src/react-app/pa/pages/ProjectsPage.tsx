@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import { toast } from "sonner";
 import { DetailFields } from "../components/DetailFields";
-import { CodeBadge, InlineText, StatusBadge, TagChip } from "../components/common";
+import { CodeBadge, InlineText, StatusBadge, TagChip, ReviewFlags } from "../components/common";
 import { errorText, pa, useApi } from "../lib/api";
 import { parseDetail, stringifyDetail, type Detail } from "../lib/detail";
 import type { NodeDetail, NodeType, TreeNode } from "../lib/types";
@@ -322,6 +322,7 @@ function NodePane({ code, tree }: { code: string; tree: TreeNode[] }) {
           {node.agent} failed: {node.last_error}
         </p>
       )}
+      <ReviewFlags flags={node.review_flags} readOnly={readOnly} className="mt-3" />
 
       <div className="mt-6">
         <DetailFields

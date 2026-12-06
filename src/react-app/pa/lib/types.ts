@@ -29,6 +29,16 @@ export interface ActionSummary {
   agent_status: string | null;
   last_error: string | null;
   updated_at: string;
+  review_flags?: ReviewFlag[];
+}
+
+/** A co-review flag the Solar Domain Expert left on an action or requirement (FEA-061). */
+export interface ReviewFlag {
+  id: number;
+  reason: string;
+  decision_point: string;
+  raised_by: string | null;
+  created_at: string;
 }
 
 export interface TreeNode {
@@ -58,6 +68,7 @@ export interface Attachment {
 
 export interface NodeDetail {
   kind: "node";
+  review_flags?: ReviewFlag[];
   id: number;
   code: string;
   type: NodeType;
@@ -84,6 +95,7 @@ export interface NodeDetail {
 
 export interface ActionDetail {
   kind: "action";
+  review_flags?: ReviewFlag[];
   id: number;
   code: string;
   title: string;

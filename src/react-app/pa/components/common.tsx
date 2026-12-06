@@ -3,8 +3,9 @@
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
-import { errorText } from "../lib/api";
-import type { Priority } from "../lib/types";
+import { toast } from "sonner";
+import { errorText, pa } from "../lib/api";
+import type { Priority, ReviewFlag } from "../lib/types";
 import { Button, ErrorText, Input, Textarea } from "../ui";
 import { cn, hrefFor } from "../lib/utils";
 
@@ -185,6 +186,41 @@ export function InlineText({
           Cancel
         </Button>
       </div>
+    </div>
+  );
+}
+
+/* ── Co-review flags (FEA-061) ─────────────────────────────── */
+
+/** The Solar Domain Expert's flags on an item: amber, with the reason; only Steven dismisses them. */
+export function ReviewFlags({ flags, readOnly, className }: { flags?: ReviewFlag[]; readOnly: boolean; className?: string }) {
+  if (!flags?.length) return null;
+  const dismiss = async (id: number) => {
+    try {
+      await pa("POST", `/flags/${id}/dismiss`);
+      toast("Flag dismissed");
+    } catch (err) {
+      toast(errorText(err));
+    }
+  };
+  return (
+    <div className={cn("space-y-1.5", className)}>
+      {flags.map((f) => (
+        <div key={f.id} className="flex items-start gap-2 rounded-pa bg-warn-soft px-2.5 py-1.5 text-xs text-warn">
+          <div className="min-w-0 flex-1">
+            <span className="font-medium">Solar Expert flag:</span> {f.reason}
+            <div className="mt-0.5 opacity-80">
+              Earlier decision: {f.decision_point}
+              {f.raised_by ? ` · written by ${f.raised_by}` : ""}
+            </div>
+          </div>
+          {!readOnly && (
+            <Button size="sm" variant="quiet" className="h-6 shrink-0 px-2 text-xs" onClick={() => void dismiss(f.id)}>
+              Dismiss
+            </Button>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

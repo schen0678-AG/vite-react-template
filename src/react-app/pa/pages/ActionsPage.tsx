@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { DetailFields } from "../components/DetailFields";
-import { CodeBadge, InlineText, PriorityBadge, StatusBadge } from "../components/common";
+import { CodeBadge, InlineText, PriorityBadge, ReviewFlags, StatusBadge } from "../components/common";
 import { errorText, pa, useApi } from "../lib/api";
 import { parseDetail, stringifyDetail } from "../lib/detail";
 import type { ActionDetail, ActionSummary, Priority } from "../lib/types";
@@ -119,6 +119,7 @@ function ActionRow({ a, open, onToggle, readOnly }: { a: ActionSummary; open: bo
               {a.agent} failed: {a.last_error}
             </p>
           )}
+          <ReviewFlags flags={a.review_flags} readOnly={readOnly} className="mt-2" />
         </div>
       </div>
       {open && <ActionExpanded code={a.code} readOnly={readOnly} />}

@@ -18,6 +18,7 @@ import { parseAgentDefinition, type AgentDefinition } from "./agents";
 import type { ChatClient, ChatEvent, ChatTurn } from "./chat";
 import { checkSensitive } from "./sensitive";
 import { SHEET_AGENT, SHEET_INPUT_SCHEMA, SHEET_SKILL, SHEET_TOOL_DESCRIPTION, applySheetUpdate, sheetShape, type SheetUpdate } from "./sheets";
+import { GUIDE_SKILL, GUIDE_TOOL_DESCRIPTION, guideInputs, guideShape, saveGuide, type GuideInput } from "./guides";
 import { SkillError, assertSkillApproved, listSkills, proposeSkill, sydneyDate } from "./skills";
 import { ToolError } from "./tools";
 import { validateData, type FieldError } from "./validate";
@@ -184,7 +185,7 @@ const pointShape = z.object({
   link: z.string().optional().describe("The source URL; required for web research"),
 });
 
-type SkillRunner = (db: D1Database, userId: string, args: Record<string, unknown>, from: string, today: string) => Promise<unknown>;
+type SkillRunner = (db: D1Database, userId: string, args: Record<string, unknown>, from: string, today: string, requestText: string) => Promise<unknown>;
 
 /** Approved skills that run inside the Talk (FEA-060 onwards). */
 const SKILL_RUNNERS: Record<string, SkillRunner> = {
@@ -192,6 +193,12 @@ const SKILL_RUNNERS: Record<string, SkillRunner> = {
     if (!args.sheet) throw new ToolError("customer-sheet needs `sheet` (customer and items)");
     const res = await applySheetUpdate(db, userId, args.sheet as SheetUpdate, from, today);
     return { sheet_id: res.id, customer: res.customer, created: res.created, changed: res.changed, open_questions: res.open_questions };
+  },
+  // FEA-061: the guide may carry a price or contract figure only when Steven gave it in this message.
+  [GUIDE_SKILL]: async (db, userId, args, _from, today, requestText) => {
+    if (!args.guide) throw new ToolError("presale-guide needs `guide` (call get_guide_inputs first)");
+    const res = await saveGuide(db, userId, args.guide as GuideInput, requestText, today);
+    return { guide_id: res.id, customer: res.customer, format: res.format, url: res.url, replaced: res.replaced };
   },
 };
 
@@ -202,7 +209,14 @@ interface AgentTool {
   run(args: Record<string, unknown>): Promise<unknown>;
 }
 
-function agentTools(db: D1Database, userId: string, agent: TalkAgent, today: string, onMemory: (r: { added: number; total: number }) => void): AgentTool[] {
+function agentTools(
+  db: D1Database,
+  userId: string,
+  agent: TalkAgent,
+  today: string,
+  onMemory: (r: { added: number; total: number }) => void,
+  requestText = "",
+): AgentTool[] {
   return [
     {
       name: "remember",
@@ -233,20 +247,32 @@ function agentTools(db: D1Database, userId: string, agent: TalkAgent, today: str
       description:
         "Run one of your approved skills (an output format such as a customer sheet or a guide). Refused unless the skill is " +
         "on your approved list; then do nothing else and file a proposal with propose_skill. For customer-sheet pass `sheet`: " +
-        SHEET_TOOL_DESCRIPTION,
+        SHEET_TOOL_DESCRIPTION +
+        " For presale-guide pass `guide`: " +
+        GUIDE_TOOL_DESCRIPTION,
       shape: {
         skill: z.string().min(1),
         request: z.string().min(1).describe("What Steven asked for"),
         sheet: sheetShape.optional().describe("customer-sheet only: the customer and the items to record"),
+        guide: guideShape.optional().describe("presale-guide only: the guide for one customer"),
       },
       async run(args) {
         const skill = String(args.skill);
         await assertSkillApproved(db, userId, agent.name, skill);
         const runner = SKILL_RUNNERS[skill];
         if (!runner) throw new SkillError(`${skill} is approved but has no runner in the Talk yet`, 409);
-        return runner(db, userId, args, `Steven in the Talk, ${today}`, today);
+        return runner(db, userId, args, `Steven in the Talk, ${today}`, today, requestText);
       },
     },
+    // Offered only once presale-guide is approved (still gated inside).
+    ...(!agent.definition.approved_skills.some((s) => s.name === GUIDE_SKILL) ? [] : [{
+      name: "get_guide_inputs",
+      description:
+        "presale-guide only: the customer's sheet (confirmed and unknown items), its open questions and your knowledge " +
+        "base, to read before writing a pre-sale guide. Refused unless presale-guide is approved.",
+      shape: { customer: z.string().min(1).describe("The customer's business name") },
+      run: (args: Record<string, unknown>) => guideInputs(db, userId, String(args.customer)),
+    }]),
     {
       name: "propose_skill",
       description:
@@ -306,6 +332,7 @@ How you work in the Talk:
 - ${webSearch ? "For research, search the web, prefer official and government sources, and end the answer with a \"Sources:\" list of the URLs you used." : "Live web search is OFF. Say so plainly at the start of a research answer, answer from your knowledge base and general knowledge, mark what may be out of date, and do not invent sources."}
 - After answering, call remember once with the distilled facts worth keeping (in English): research facts with from "web research" and their source link; facts Steven told you with from "Steven in the Talk". Do not store personal or account data, prices Steven gave in confidence, or guesses.
 - When Steven tells you facts about a named customer and customer-sheet is approved, record them with run_skill (skill "customer-sheet", with \`sheet\`); facts known go in as confirmed, what is still missing as unknown with a question for the customer. Never send the sheet.
+- When Steven asks for a pre-sale guide and presale-guide is approved: call get_guide_inputs for the customer, then run_skill (skill "presale-guide", with \`guide\`, format "word" only if he asked for Word). Match the customer's situation to an industry scenario and a solution; explain benefits in the customer's terms (savings, backup, peak demand, sustainability); give every benefit its basis and list every assumption. Never put a price, rate, payback, saving percentage or contract term in the guide unless Steven gave that exact figure in this message. Reply in one or two lines with the page link the tool returns (Word is downloaded from that page). Never send the guide.
 - An output format that needs a skill (a customer sheet, a guide, a document): call run_skill. If it is refused, do nothing else for that part, call propose_skill with a missing_note, and say in one line that the skill is waiting for Steven's approval.
 - Never send anything, never contact anyone, never write to Steven's projects, actions or drafts.
 
@@ -358,7 +385,9 @@ export async function runAgentTurn(opts: AgentTurnOptions): Promise<void> {
   }
 
   let webSearch = opts.webSearch;
-  const tools = agentTools(db, userId, agent, today, (r) => void emit({ type: "memory", agent: speaker, added: r.added, total: r.total }));
+  const lastUser = [...opts.turns].reverse().find((t) => t.role === "user");
+  const requestText = typeof lastUser?.content === "string" ? lastUser.content : "";
+  const tools = agentTools(db, userId, agent, today, (r) => void emit({ type: "memory", agent: speaker, added: r.added, total: r.total }), requestText);
   const messages: Anthropic.MessageParam[] = opts.turns.map((t) => ({ role: t.role, content: t.content }));
   const sources: { url: string; title: string }[] = [];
   let written = "";
@@ -431,7 +460,9 @@ function toolSummary(name: string, value: unknown): string {
   const v = value as Record<string, unknown> | null;
   if (name === "remember" && v) return `knowledge base +${v.added} (${v.total} points)`;
   if (name === "propose_skill" && v) return `proposed ${v.skill} for Steven's approval`;
+  if (name === "run_skill" && v?.guide_id) return `pre-sale guide: ${v.customer}`;
   if (name === "run_skill" && v?.customer) return `customer sheet: ${v.customer}`;
+  if (name === "get_guide_inputs" && v?.customer) return `read sheet: ${v.customer}`;
   return name.replace(/_/g, " ");
 }
 
@@ -452,6 +483,11 @@ export function agentTopicsPrompt(agents: TalkAgent[]): string {
         "named customer's site, industry, energy use or bill, roof or space, operating hours, goals, concerns, decision " +
         "makers (roles only) or stage, also call update_customer_sheet once for that customer. Do not mention the sheet " +
         "in your reply."
+      : "") +
+    (on.some((a) => a.name === SHEET_AGENT)
+      ? "\nPre-sale guides: you never write one yourself. When Steven asks for a pre-sale guide without an @mention, reply " +
+        'in one line that the Solar Domain Expert drafts it and give him the message to send, e.g. "@Solar Expert prepare ' +
+        'the pre-sale guide for <customer> as a web page" (or "as Word").'
       : "")
   );
 }
