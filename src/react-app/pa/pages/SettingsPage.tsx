@@ -163,6 +163,7 @@ interface Agent {
   definition: AgentDefinition | null;
   has_memory: boolean;
   memory_points: number;
+  proposals_waiting: number;
 }
 
 // Every agent is defined by the same seven fields (FEA-057); nothing else.
@@ -225,6 +226,180 @@ function AgentDefinitionView({ d, memoryPoints }: { d: AgentDefinition; memoryPo
   );
 }
 
+/* Skill approval (FEA-058): agents propose, only Steven approves, rejects or removes. */
+
+interface SkillSpec {
+  id: number;
+  name: string;
+  kind: "new" | "change";
+  what_it_does: string;
+  inputs: string[];
+  outputs: string[];
+  boundaries: string[];
+  example: string;
+  missing_note: string | null;
+  created_at: string;
+}
+
+interface AgentSkills {
+  approved: { name: string; approved_on: string; spec: SkillSpec | null }[];
+  proposals: SkillSpec[];
+  rejected: { name: string; rejected_on: string }[];
+}
+
+function SpecView({ s }: { s: SkillSpec }) {
+  const rows: [string, string[]][] = [
+    ["What it does", [s.what_it_does]],
+    ["Inputs", s.inputs],
+    ["Outputs", s.outputs],
+    ["Boundaries", s.boundaries],
+    ["Example", [s.example]],
+  ];
+  return (
+    <dl className="grid gap-x-3 gap-y-1 text-sm sm:grid-cols-[7rem_1fr]">
+      {rows.map(([label, items]) => (
+        <div key={label} className="contents">
+          <dt className="font-medium">{label}</dt>
+          <dd className="text-muted-foreground">
+            {items.length === 1 ? items[0] : (
+              <ul className="list-disc pl-4">
+                {items.map((t, i) => (
+                  <li key={i}>{t}</li>
+                ))}
+              </ul>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function SkillsPanel({ agentId, readOnly }: { agentId: number; readOnly: boolean }) {
+  const { data, error } = useApi<AgentSkills>(`/agents/${agentId}/skills`);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const run = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+    } catch (err) {
+      toast(errorText(err));
+    }
+  };
+  if (error) return <ErrorText>{errorText(error)}</ErrorText>;
+  if (!data) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  return (
+    <div className="mt-2 grid gap-3">
+      <section>
+        <h4 className="text-sm font-medium">Approved</h4>
+        {data.approved.length === 0 ? (
+          <p className="text-sm text-muted-foreground">None yet</p>
+        ) : (
+          <ul>
+            {data.approved.map((s) => (
+              <li key={s.name} className="flex flex-wrap items-center gap-2 py-1 text-sm">
+                <span>
+                  {s.name} <span className="text-muted-foreground">(approved {s.approved_on})</span>
+                </span>
+                {!readOnly && (
+                  <Button size="sm" variant="quiet" onClick={() => setRemoving(s.name)}>
+                    Remove
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {data.proposals.length > 0 && (
+        <section>
+          <h4 className="text-sm font-medium">Waiting for your decision</h4>
+          <ul className="grid gap-3">
+            {data.proposals.map((p) => {
+              const current = p.kind === "change" ? data.approved.find((s) => s.name === p.name)?.spec : null;
+              return (
+                <li key={p.id} className="rounded-pa border border-border p-3">
+                  <div className="mb-2 text-sm font-medium">
+                    {p.name} <span className="font-normal text-muted-foreground">{p.kind === "change" ? "· change to an approved skill" : "· new skill"}</span>
+                  </div>
+                  {p.missing_note && <p className="mb-2 text-sm text-muted-foreground">Asked for: {p.missing_note}</p>}
+                  {current ? (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <div className="mb-1 text-xs text-muted-foreground">Now</div>
+                        <SpecView s={current} />
+                      </div>
+                      <div>
+                        <div className="mb-1 text-xs text-muted-foreground">Proposed</div>
+                        <SpecView s={p} />
+                      </div>
+                    </div>
+                  ) : (
+                    <SpecView s={p} />
+                  )}
+                  {!readOnly && (
+                    <div className="mt-2 flex gap-2">
+                      <Button size="sm" variant="primary" onClick={() => run(() => pa("POST", `/agents/${agentId}/skills/proposals/${p.id}/approve`))}>
+                        Approve
+                      </Button>
+                      <Button size="sm" onClick={() => run(() => pa("POST", `/agents/${agentId}/skills/proposals/${p.id}/reject`))}>
+                        Reject
+                      </Button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      {data.rejected.length > 0 && (
+        <section>
+          <h4 className="text-sm font-medium">Rejected</h4>
+          <ul>
+            {data.rejected.map((r) => (
+              <li key={r.name} className="flex flex-wrap items-center gap-2 py-1 text-sm">
+                <span>
+                  {r.name} <span className="text-muted-foreground">(rejected {r.rejected_on})</span>
+                </span>
+                {!readOnly && (
+                  <Button size="sm" variant="quiet" onClick={() => run(() => pa("DELETE", `/agents/${agentId}/skills/rejections/${encodeURIComponent(r.name)}`))}>
+                    Allow resubmission
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(open) => !open && setRemoving(null)}
+        title={`Remove ${removing}?`}
+        description="The agent can no longer use this skill. It can propose it again for your approval."
+        confirmLabel="Remove"
+        onConfirm={() => run(() => pa("DELETE", `/agents/${agentId}/skills/${encodeURIComponent(removing ?? "")}`))}
+      />
+    </div>
+  );
+}
+
+function AgentSkillsView({ a, readOnly }: { a: Agent; readOnly: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="mt-1 text-sm" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary className="cursor-pointer text-muted-foreground">
+        Skills · {a.definition?.approved_skills.length ?? 0} approved
+        {a.proposals_waiting > 0 && (
+          <span className="ml-2 rounded-pa bg-warn-soft px-1.5 py-0.5 text-xs text-warn">
+            {a.proposals_waiting} {a.proposals_waiting === 1 ? "proposal" : "proposals"} waiting
+          </span>
+        )}
+      </summary>
+      {open && <SkillsPanel agentId={a.id} readOnly={readOnly} />}
+    </details>
+  );
+}
+
 function TokenDialog({ token, onClose }: { token: string | null; onClose: () => void }) {
   return (
     <Dialog
@@ -272,7 +447,10 @@ function AgentRow({ a, readOnly, onToken }: { a: Agent; readOnly: boolean; onTok
           </div>
           {a.description && <p className="text-sm text-muted-foreground">{a.description}</p>}
           {a.definition ? (
-            <AgentDefinitionView d={a.definition} memoryPoints={a.memory_points} />
+            <>
+              <AgentDefinitionView d={a.definition} memoryPoints={a.memory_points} />
+              <AgentSkillsView a={a} readOnly={readOnly} />
+            </>
           ) : (
             <p className="mt-1 rounded-pa bg-warn-soft px-2.5 py-1.5 text-xs text-warn">No seven-field definition yet</p>
           )}

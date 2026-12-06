@@ -9,7 +9,7 @@ Agentlytics connects to no company system. Input is chat plus the PA Gmail (`sch
 | What | Where |
 | --- | --- |
 | D1 database | `agentlytics` (binding `PA_DB`), id `fa0d142a-25f9-4550-8321-9f591f11667f` |
-| Schema + seed | `pa/migrations/0001_init.sql`, `0002_seed.sql`, `0003_outbox.sql` (drafts rebuilt: nullable action_id, status, sent_at, deleted_at), `0004_phase3.sql` (`plan_docs`, `chat_usage`, `users.onboarded_at`), `0005_agents.sql` (agent `last_error`, `created_at`, unique `token_hash`), `0006_tidy.sql`, `0007_tags.sql`, `0008_agent_template.sql` (`agents.definition_yaml`, `agent_memory`) — wrangler D1 migrations; never edit an applied one |
+| Schema + seed | `pa/migrations/0001_init.sql`, `0002_seed.sql`, `0003_outbox.sql` (drafts rebuilt: nullable action_id, status, sent_at, deleted_at), `0004_phase3.sql` (`plan_docs`, `chat_usage`, `users.onboarded_at`), `0005_agents.sql` (agent `last_error`, `created_at`, unique `token_hash`), `0006_tidy.sql`, `0007_tags.sql`, `0008_agent_template.sql` (`agents.definition_yaml`, `agent_memory`), `0009_skill_approval.sql` (`skill_proposals`, `skill_rejections`) — wrangler D1 migrations; never edit an applied one |
 | JSON Schemas | `schemas/*.schema.json` |
 | Worker code | `src/worker/pa/` — `tools.ts` (the tool registry, shared by MCP and the chat), `mcp.ts` (MCP server over the registry), `web.ts` (website REST API `/api/pa/*`), `session.ts` (website login + cookie), `chat.ts` (chat assistant), `queries.ts` (reads), `writes.ts` (writes), `validate.ts`, `sensitive.ts` (PII check), `codes.ts`, `outbox.ts` (mailto / .eml builders), `oauth.ts` (OAuth + consent + Google sign-in), `instructions.md` (operating manual) |
 | OAuth storage | KV namespace bound as `OAUTH_KV` (clients, grants, hashed tokens — managed by `@cloudflare/workers-oauth-provider`) |
@@ -152,7 +152,7 @@ Local test: `npm run dev`, `PA_URL=http://host.docker.internal:5173` in `agents/
 
 ## Agent template (REQ-006 phase 1, FEA-057)
 
-Every agent is defined by exactly seven fields: `role`, `triggers`, `memory`, `inputs`, `outputs`, `boundaries`, `approved_skills` (`schemas/agent.schema.json`, stored in `agents.definition_yaml`). Any other field is refused; `POST /api/pa/agents` requires `definition_yaml`, and `PATCH` validates it and refuses any change to `approved_skills` (approval comes in phase 2). Each agent has one `agent_memory` row (its domain memory, `points: []` to start), created with the agent. `GET /api/pa/agents/:id` returns the definition and memory; Settings → Agents shows them.
+Every agent is defined by exactly seven fields: `role`, `triggers`, `memory`, `inputs`, `outputs`, `boundaries`, `approved_skills` (`schemas/agent.schema.json`, stored in `agents.definition_yaml`). Any other field is refused; `POST /api/pa/agents` requires `definition_yaml`, and `PATCH` validates it and refuses any change to `approved_skills` (those go through skill approval, below). Each agent has one `agent_memory` row (its domain memory, `points: []` to start), created with the agent. `GET /api/pa/agents/:id` returns the definition and memory; Settings → Agents shows them.
 
 Definitions live in `pa/agents/<name>.yaml` (solar-expert, pa-inbox, email-drafter, req-tidier). To create or back-fill one (idempotent; never overwrites an existing definition, issues no token):
 
@@ -161,6 +161,21 @@ node scripts/pa-define-agent.mjs pa/agents/solar-expert.yaml --user steven --des
 ```
 
 req-tidier is not registered in production yet: when it is, paste `pa/agents/req-tidier.yaml` into the Add agent form (or run the script, then issue its token in Settings).
+
+## Skill approval (REQ-006 phase 2, FEA-058)
+
+A skill joins an agent's `approved_skills` only when Steven approves it. Code: `src/worker/pa/skills.ts`; tables `skill_proposals` and `skill_rejections` (migration 0009); proposal fields in `schemas/skill-proposal.schema.json` (name, what_it_does, inputs, outputs, boundaries, example).
+
+| Step | Who | How |
+| --- | --- | --- |
+| Propose | Agent | `/agent-mcp` tool `propose_skill` (kind `new`, or `change` for an approved skill; `missing_note` = the request that showed the gap). `get_my_skills` lists approved, waiting and rejected names |
+| Approve | Steven | Settings → Agents → Skills → Approve (`POST /api/pa/agents/:id/skills/proposals/:pid/approve`). Adds `{name, approved_on}` (today, Australia/Sydney) to the definition; for a change, replaces the date and the stored spec |
+| Reject | Steven | Reject (`…/reject`). Deletes the proposal; the name is blocked for that agent until Allow resubmission (`DELETE /api/pa/agents/:id/skills/rejections/:name`) |
+| Remove | Steven | Remove (`DELETE /api/pa/agents/:id/skills/:name`) |
+
+- Agent tokens have no approve, reject or remove tool; admin view-as is read-only; the `/mcp` and chat tool set is unchanged (FEA-030, `test/pa/tool-defs.test.ts`).
+- Run-time gate: the container scheduler reads `skills:` from `.claude/agents/<name>.md` and compares it with `get_my_skills`. Any skill not approved → no Claude run; pending tasks are failed with "Missing skill: … not approved", the reason shows under the agent in Settings, and pa-inbox leaves emails unread until the skill is approved. Phase 3 calls `assertSkillApproved` before any in-Worker agent turn.
+- An agent asked for work outside its approved skills does nothing else: it calls `propose_skill` with a `missing_note` and ends the task as failed ("Missing skill: <name>, proposal filed").
 
 ## Backup = D1 Time Travel (point-in-time recovery)
 

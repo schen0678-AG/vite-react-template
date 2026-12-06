@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentlytics/schemas/skill-proposal.schema.json",
+  "title": "skill_proposal",
+  "description": "A skill an agent proposes (REQ-006, FEA-058). It joins the agent's approved list only after Steven approves it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "what_it_does", "inputs", "outputs", "boundaries", "example"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,59}$",
+      "description": "Skill name: lowercase letters, digits and dashes, e.g. customer-sheet."
+    },
+    "what_it_does": { "type": "string", "minLength": 1, "maxLength": 2000 },
+    "inputs": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "outputs": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "boundaries": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "example": { "type": "string", "minLength": 1, "maxLength": 4000 }
+  }
+}

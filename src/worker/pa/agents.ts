@@ -13,6 +13,7 @@ import { TIDY_QUIET_MINUTES, contentHash, refreshContentHash, type Hashable } fr
 import { WriteError, createNode, moveNode, updateNode } from "./writes";
 import { handleMcp } from "./mcp";
 import { validate, type FieldError } from "./validate";
+import { listSkills, proposeSkill } from "./skills";
 
 export const AGENT_TOKEN_PREFIX = "agt_";
 export const AGENT_NAME_RE = /^[a-z][a-z0-9-]{1,39}$/;
@@ -376,6 +377,61 @@ export function agentTools(caller: AgentCaller): PaTool[] {
   ];
 }
 
+/* ── Skill approval (FEA-058) ──────────────────────────────── */
+
+const textList = z.array(z.string().min(1)).min(1);
+
+/** Read and propose only: approving, rejecting and removing are Steven's, on the website. */
+export function skillTools(caller: AgentCaller): PaTool[] {
+  return [
+    {
+      name: "get_my_skills",
+      title: "Get my approved skills",
+      description:
+        "This agent's approved skills (name + approval date), its proposals waiting for Steven and the skill " +
+        "names he rejected. Only an approved skill may be used; a waiting proposal does not count.",
+      shape: { agent: z.string().min(1).describe("This agent's name (must match the token)") },
+      annotations: READ_ONLY,
+      run: async (db, _userId, { agent }) => {
+        ownName(caller, agent);
+        const all = await listSkills(db, caller.userId, { name: caller.name });
+        return {
+          agent: all.agent,
+          approved: all.approved.map(({ name, approved_on }) => ({ name, approved_on })),
+          waiting: all.proposals.map((p) => ({ name: p.name, kind: p.kind })),
+          rejected: all.rejected.map((r) => r.name),
+        };
+      },
+    },
+    {
+      name: "propose_skill",
+      title: "Propose a skill to Steven",
+      description:
+        "Files a skill proposal for Steven to approve or reject; it cannot run until he approves it. Rule: if you " +
+        "are asked to do work that none of your approved skills covers, do nothing else — call this with " +
+        "missing_note (one line: what you were asked), then end the task with complete_task(failed, " +
+        "\"Missing skill: <name>, proposal filed\"). To change an approved skill, propose it again with kind \"change\". " +
+        "A skill Steven rejected can't be proposed again unless he allows it.",
+      shape: {
+        agent: z.string().min(1).describe("This agent's name (must match the token)"),
+        name: z.string().min(1).describe("Skill name: lowercase letters, digits and dashes, e.g. customer-sheet"),
+        what_it_does: z.string().min(1),
+        inputs: textList,
+        outputs: textList,
+        boundaries: textList.describe("What the skill never does"),
+        example: z.string().min(1).describe("One example of a request and what the skill would produce"),
+        kind: z.enum(["new", "change"]).optional().describe("new (default) or change to an approved skill"),
+        missing_note: z.string().optional().describe("The request that showed the skill is missing"),
+      },
+      annotations: WRITE,
+      run: async (db, _userId, { agent, ...input }) => {
+        ownName(caller, agent);
+        return proposeSkill(db, caller.userId, caller.name, input);
+      },
+    },
+  ];
+}
+
 /* ── req-tidier ─────────────────────────────────────────────── */
 
 const isQuiet = `updated_at <= datetime('now', '-${TIDY_QUIET_MINUTES} minutes')`;
@@ -512,9 +568,14 @@ export function tidierTools(caller: AgentCaller): PaTool[] {
 /** Every tool an agent token sees: its agent tools + the allowed PA tools. */
 export function toolsForAgent(caller: AgentCaller): PaTool[] {
   if (caller.name === TIDIER) {
-    return [...agentTools(caller), ...tidierTools(caller), ...PA_TOOLS.filter((t) => TIDIER_PA_TOOLS.has(t.name))];
+    return [
+      ...agentTools(caller),
+      ...skillTools(caller),
+      ...tidierTools(caller),
+      ...PA_TOOLS.filter((t) => TIDIER_PA_TOOLS.has(t.name)),
+    ];
   }
-  return [...agentTools(caller), ...PA_TOOLS.filter((t) => AGENT_PA_TOOLS.has(t.name))];
+  return [...agentTools(caller), ...skillTools(caller), ...PA_TOOLS.filter((t) => AGENT_PA_TOOLS.has(t.name))];
 }
 
 /* ── /agent-mcp ────────────────────────────────────────────── */

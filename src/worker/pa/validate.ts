@@ -11,8 +11,9 @@ import featureSchema from "../../../schemas/feature.schema.json";
 import actionSchema from "../../../schemas/action.schema.json";
 import agentSchema from "../../../schemas/agent.schema.json";
 import agentMemorySchema from "../../../schemas/agent-memory.schema.json";
+import skillProposalSchema from "../../../schemas/skill-proposal.schema.json";
 
-export type SchemaType = "project" | "requirement" | "feature" | "action" | "context" | "agent" | "agent_memory";
+export type SchemaType = "project" | "requirement" | "feature" | "action" | "context" | "agent" | "agent_memory" | "skill_proposal";
 
 export interface FieldError {
   field: string;
@@ -31,6 +32,7 @@ const SCHEMAS = {
   context: contextSchema,
   agent: agentSchema,
   agent_memory: agentMemorySchema,
+  skill_proposal: skillProposalSchema,
 } as const;
 
 const validators = new Map<SchemaType, Validator>();

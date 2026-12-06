@@ -20,6 +20,7 @@ import {
   revokeToken,
   sameSkills,
 } from "./agents";
+import { SkillError, allowResubmit, approveProposal, listSkills, rejectProposal, removeSkill } from "./skills";
 
 export type PaVars = {
   /** Whose data this request reads / writes (the viewed user when an admin views as). */
@@ -324,7 +325,8 @@ export function buildPaWeb() {
   web.get("/agents", async (c) => {
     const res = await c.env.PA_DB.prepare(
       `SELECT a.id, a.name, a.target, a.description, a.enabled, a.last_seen, a.last_error,
-              a.token_hash IS NOT NULL AS has_token, a.definition_yaml, m.points_yaml
+              a.token_hash IS NOT NULL AS has_token, a.definition_yaml, m.points_yaml,
+              (SELECT count(*) FROM skill_proposals p WHERE p.agent_id = a.id AND p.status = 'proposed') AS proposals_waiting
        FROM agents a LEFT JOIN agent_memory m ON m.agent_id = a.id
        WHERE a.user_id = ? ORDER BY a.name`,
     )
@@ -423,7 +425,7 @@ export function buildPaWeb() {
         return c.json(
           {
             error: "Validation failed",
-            errors: [{ field: "approved_skills", reason: "skill changes go through approval (Phase 2), not an edit" }],
+            errors: [{ field: "approved_skills", reason: "skills change only through approval: Settings → Agents → Skills" }],
           },
           400,
         );
@@ -461,6 +463,34 @@ export function buildPaWeb() {
     const ok = await revokeToken(c.env.PA_DB, c.get("userId"), Number(c.req.param("id")));
     return ok ? c.json({ revoked: true }) : c.json({ error: "Not found: agent" }, 404);
   });
+
+  /* Skill approval (FEA-058): only the signed-in owner decides; agents only propose. */
+
+  const skillRoute = (fn: (c: PaContext, db: D1Database, userId: string, agentId: number) => Promise<unknown>) =>
+    async (c: PaContext) => {
+      try {
+        return c.json(await fn(c, c.env.PA_DB, c.get("userId"), Number(c.req.param("id"))));
+      } catch (err) {
+        if (err instanceof SkillError) {
+          return c.json({ error: err.message, ...(err.errors.length ? { errors: err.errors } : {}) }, err.status);
+        }
+        throw err;
+      }
+    };
+  web.get("/agents/:id/skills", skillRoute((_c, db, userId, id) => listSkills(db, userId, { id })));
+  web.post(
+    "/agents/:id/skills/proposals/:pid/approve",
+    skillRoute((c, db, userId, id) => approveProposal(db, userId, id, Number(c.req.param("pid")))),
+  );
+  web.post(
+    "/agents/:id/skills/proposals/:pid/reject",
+    skillRoute((c, db, userId, id) => rejectProposal(db, userId, id, Number(c.req.param("pid")))),
+  );
+  web.delete(
+    "/agents/:id/skills/rejections/:name",
+    skillRoute((c, db, userId, id) => allowResubmit(db, userId, id, c.req.param("name"))),
+  );
+  web.delete("/agents/:id/skills/:name", skillRoute((c, db, userId, id) => removeSkill(db, userId, id, c.req.param("name"))));
 
   /* Users (admin) */
 

@@ -12,7 +12,7 @@
 
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { agentDefined, agentsFromEnv } from "./lib/agents.mjs";
+import { agentDefined, agentsFromEnv, declaredSkills, unapprovedSkills } from "./lib/agents.mjs";
 import { runClaude, writeMcpConfig } from "./lib/claude.mjs";
 import {
   DONE_LABEL,
@@ -156,6 +156,18 @@ async function tick(state) {
     try {
       const { enabled, tasks } = await agent.mcp.call("get_my_tasks", { agent: agent.name });
       if (!enabled || !agentDefined(APP_DIR, agent.name)) continue;
+      // Skill approval gate (FEA-058): an agent whose definition uses a skill
+      // Steven has not approved does not run at all.
+      const { approved } = await agent.mcp.call("get_my_skills", { agent: agent.name });
+      const missing = unapprovedSkills(declaredSkills(APP_DIR, agent.name), approved);
+      if (missing.length) {
+        const reason = `Missing skill: ${missing.join(", ")} not approved`;
+        log(`[${agent.name}] ${reason} — not running`);
+        for (const task of tasks) await agent.mcp.call("complete_task", { id: task.code, result: reason, status: "failed" });
+        // Emails stay unread and are filed once the skill is approved.
+        await agent.mcp.call("report_run", { agent: agent.name, error: reason });
+        continue;
+      }
       for (const task of tasks) await runRecordTask(agent, task);
       if (agent.name === "pa-inbox" && state.gmail) await pollInbox(agent, state.gmail, state.allowed);
     } catch (err) {
