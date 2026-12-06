@@ -19,11 +19,13 @@ import CustomersPage from "./pages/CustomersPage";
 import GuidePage from "./pages/GuidePage";
 import PlanPage from "./pages/PlanPage";
 import SettingsPage from "./pages/SettingsPage";
+import PipelinePage from "./pages/PipelinePage";
 
 const NAV = [
   { href: "/assistant", label: "Home" },
   { href: "/assistant/projects", label: "Projects" },
   { href: "/assistant/actions", label: "Actions" },
+  { href: "/assistant/pipeline", label: "Pipeline" },
   { href: "/assistant/customers", label: "Customers" },
   { href: "/assistant/outbox", label: "Outbox" },
   { href: "/assistant/settings", label: "Settings" },
@@ -198,6 +200,7 @@ export default function PaApp() {
               <Route path="/assistant/projects" component={ProjectsPage} />
               <Route path="/assistant/projects/:code" component={ProjectsPage} />
               <Route path="/assistant/actions" component={ActionsPage} />
+              <Route path="/assistant/pipeline" component={PipelinePage} />
               <Route path="/assistant/customers" component={CustomersPage} />
               <Route path="/assistant/customers/:id/guide" component={GuidePage} />
               <Route path="/assistant/customers/:id" component={CustomersPage} />

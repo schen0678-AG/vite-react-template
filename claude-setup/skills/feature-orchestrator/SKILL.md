@@ -1,6 +1,6 @@
 ---
 name: feature-orchestrator
-description: Plan, execute, verify and complete a range of Agenlytics features one by one, each in a fresh subagent, pausing only for questions and before executing risk:high or production-changing work; skips features of projects that belong to the other machine. Trigger with "run FEA-021 to FEA-028" or a list of codes.
+description: Plan, execute, verify and complete a range of Agenlytics features one by one, each in a fresh subagent, pausing only for questions and before executing risk:high or production-changing work; skips features of projects that belong to the other machine. Trigger with "run FEA-021 to FEA-028", a list of codes, or "run pipeline work <title>" / "run pipeline PRJ-xxx".
 ---
 
 # Feature Orchestrator
@@ -10,7 +10,8 @@ Use when Steven says something like "run FEA-021 to FEA-028", "run FEA-021, FEA-
 ## Start
 
 1. **This machine.** Read `~/.claude/agenlytics-machine.json` → `machine` (`personal` or `work`). Missing or anything else → stop and tell Steven: "This machine is not set. Run the install with `--machine personal` or `--machine work` first."
-2. **Expand the list.** A range `FEA-021 to FEA-028` means every code from the first to the last, in that order. A list keeps its order. Run id = `run <YYYY-MM-DD HH:MM>` (date and time with dashes and a colon: Agenlytics rejects long plain digit runs as account numbers).
+2. **Expand the list.** A range `FEA-021 to FEA-028` means every code from the first to the last, in that order. A list keeps its order.
+   **Pipeline works** (Execution Pipeline, FEA-065): "run pipeline work <title or id>" → call Agenlytics `list_pipeline_works` and pick the one work whose id matches, or whose title matches (case-insensitive, exact first, then contains); "run pipeline PRJ-xxx" → `list_pipeline_works` with `project`, every work in the order returned. No match, or more than one → tell Steven the candidates (id, project, title, label) and stop. Otherwise the list is the work's item codes in order (its `run_command` shows the same), taken once now: later regrouping by the pipeline agent does not change a running list. Name the pipeline work(s) in the start line and in the end-of-run summary. Run id = `run <YYYY-MM-DD HH:MM>` (date and time with dashes and a colon: Agenlytics rejects long plain digit runs as account numbers).
 3. Tell Steven in one line: run id, this machine, the features, and "I'll only stop for questions, go-aheads (risk:high or production) and failures".
 
 ## For each feature, in order

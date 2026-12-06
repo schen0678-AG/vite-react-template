@@ -5,6 +5,7 @@
 
 import { z } from "zod";
 import manual from "./instructions.md?raw";
+import { pipelineOverview } from "./pipeline";
 import { getContext, getDraft, getNode, listActions, listDrafts, search } from "./queries";
 import {
   WriteError,
@@ -413,6 +414,21 @@ export const PA_TOOLS: PaTool[] = [
     shape: { id: z.number().int().describe("Discarded draft id") },
     annotations: WRITE,
     run: (db, userId, { id }) => restoreDraft(db, userId, id),
+  },
+  {
+    name: "list_pipeline_works",
+    title: "List pipeline works",
+    description:
+      "Lists the Execution Pipeline: groups of open requirement / feature codes to do together, by " +
+      "work / personal group and project, each with label (bug / low-risk / large-feature), summary, " +
+      "ordered items with status and plan state (ready / draft / none), a ready flag and run_command " +
+      "(the feature-orchestrator command for the whole work). Optionally limited to one project or group.",
+    shape: {
+      project: idOrCode("Project").optional(),
+      group: z.enum(["work", "personal", "nowhere"]).optional().describe("work / personal group of the project"),
+    },
+    annotations: READ_ONLY,
+    run: async (db, userId, { project, group }) => ({ works: await pipelineOverview(db, userId, { project, group }) }),
   },
 ];
 

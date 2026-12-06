@@ -161,3 +161,33 @@ export interface SearchResult {
   features: NodeSummary[];
   actions: ActionSummary[];
 }
+
+/* ── Execution Pipeline (FEA-065) ── */
+
+export type PipelineLabel = "bug" | "low-risk" | "large-feature";
+export type PipelineGroup = "work" | "personal" | "nowhere";
+
+export interface PipelineItem {
+  code: string;
+  type: "requirement" | "feature";
+  title: string;
+  status: string;
+  plan: "ready" | "draft" | "none";
+}
+
+export interface PipelineWork {
+  id: number;
+  project: { code: string; title: string };
+  group: PipelineGroup;
+  title: string;
+  summary: string;
+  label: PipelineLabel;
+  sort_order: number;
+  items: PipelineItem[];
+  ready: boolean;
+  run_command: string;
+}
+
+export interface PipelineOverview {
+  groups: { group: PipelineGroup; projects: { code: string; title: string; works: PipelineWork[] }[] }[];
+}

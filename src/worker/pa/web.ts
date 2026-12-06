@@ -24,6 +24,7 @@ import { SkillError, allowResubmit, approveProposal, listSkills, rejectProposal,
 import { deleteSheet, editSheet, getSheet, listSheets } from "./sheets";
 import { deleteGuide, getGuide, getGuideForSheet, listGuides } from "./guides";
 import { dismissFlag, listFlags } from "./coreview";
+import { PIPELINE_GROUPS, pipelineOverview } from "./pipeline";
 import { saveDraft } from "./writes";
 
 export type PaVars = {
@@ -196,6 +197,26 @@ export function buildPaWeb() {
       include_closed: flag(c.req.query("include_closed")),
     }),
   );
+
+  /* Execution Pipeline (FEA-065): read-only, grouped work / personal / nowhere -> project -> works */
+
+  web.get("/pipeline", async (c) => {
+    try {
+      const works = await pipelineOverview(c.env.PA_DB, c.get("userId"));
+      const groups = PIPELINE_GROUPS.map((group) => {
+        const projects: { code: string; title: string; works: typeof works }[] = [];
+        for (const w of works.filter((x) => x.group === group)) {
+          let p = projects.find((x) => x.code === w.project.code);
+          if (!p) projects.push((p = { ...w.project, works: [] }));
+          p.works.push(w);
+        }
+        return { group, projects };
+      });
+      return c.json({ groups });
+    } catch (err) {
+      return errorResponse(c, err);
+    }
+  });
 
   /* Nodes */
 

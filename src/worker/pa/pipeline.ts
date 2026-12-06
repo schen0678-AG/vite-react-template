@@ -578,3 +578,87 @@ export async function prunePipeline(db: D1Database, userId: string) {
   ]);
   return { removed_items: items.meta.changes ?? 0, removed_works: works.meta.changes ?? 0 };
 }
+
+/* ── Overview for the page and MCP (FEA-065) ───────────────── */
+
+/** A pipeline item's plan state, read from the `Plan:` link phase-planner writes. */
+export type PlanState = "ready" | "draft" | "none";
+
+/**
+ * Plan state from a node's detail_yaml: the `links` entry starting `Plan:`
+ * ends with `(phase-planner, <date>, Ready|Draft)`. A plan that was executed
+ * counts as ready. No entry, or YAML that does not parse, is "none".
+ */
+export function planState(detailYaml: string | null | undefined): PlanState {
+  if (!detailYaml) return "none";
+  let data: unknown;
+  try {
+    data = parseYaml(detailYaml);
+  } catch {
+    return "none";
+  }
+  const links = (data as { links?: unknown } | null)?.links;
+  if (!Array.isArray(links)) return "none";
+  const plan = links.find((l): l is string => typeof l === "string" && /^\s*Plan:/i.test(l));
+  if (!plan) return "none";
+  const m = /\(([^()]*)\)\s*$/.exec(plan);
+  const readiness = m?.[1].split(",").pop()?.trim().toLowerCase() ?? "";
+  if (readiness.startsWith("ready") || readiness.startsWith("executed")) return "ready";
+  if (readiness.startsWith("draft") || readiness.startsWith("partial")) return "draft";
+  return "none";
+}
+
+export interface PipelineOverviewItem extends PipelineItem {
+  plan: PlanState;
+}
+
+export interface PipelineOverviewWork extends Omit<PipelineWork, "items"> {
+  items: PipelineOverviewItem[];
+  /** Every item has a ready plan. */
+  ready: boolean;
+  /** The feature-orchestrator command for this work, codes in order. */
+  run_command: string;
+}
+
+export const PIPELINE_GROUPS = ["work", "personal", "nowhere"] as const;
+
+/**
+ * Pipeline works with each item's plan state, a ready flag and the
+ * orchestrator command, optionally limited to one project and / or one group
+ * (work / personal / nowhere). Read-only; detail_yaml is never returned.
+ */
+export async function pipelineOverview(
+  db: D1Database,
+  userId: string,
+  opts: { project?: string | number; group?: TagInfo["runs_on"] } = {},
+): Promise<PipelineOverviewWork[]> {
+  const works = (await listPipelineWorks(db, userId, { project: opts.project })).filter(
+    (w) => !opts.group || w.group === opts.group,
+  );
+  const codes = [...new Set(works.flatMap((w) => w.items.map((i) => i.code)))];
+  const plans = new Map<string, PlanState>();
+  // Chunked to stay under D1's bound-parameter limit.
+  for (let i = 0; i < codes.length; i += 90) {
+    const chunk = codes.slice(i, i + 90);
+    const { results } = await db
+      .prepare(
+        `SELECT code, detail_yaml FROM nodes
+         WHERE user_id = ? AND deleted_at IS NULL AND code IN (${chunk.map(() => "?").join(", ")})`,
+      )
+      .bind(userId, ...chunk)
+      .all<{ code: string; detail_yaml: string | null }>();
+    for (const r of results) plans.set(r.code, planState(r.detail_yaml));
+  }
+  const order = (g: TagInfo["runs_on"]) => PIPELINE_GROUPS.indexOf(g);
+  return works
+    .map((w) => {
+      const items = w.items.map((i) => ({ ...i, plan: plans.get(i.code) ?? ("none" as PlanState) }));
+      return {
+        ...w,
+        items,
+        ready: items.length > 0 && items.every((i) => i.plan === "ready"),
+        run_command: `run ${items.map((i) => i.code).join(", ")}`,
+      };
+    })
+    .sort((a, b) => order(a.group) - order(b.group)); // stable: keeps project / sort order within a group
+}

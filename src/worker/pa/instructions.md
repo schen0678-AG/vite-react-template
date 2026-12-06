@@ -111,3 +111,7 @@ The Solar Domain Expert keeps one communication sheet per customer (a business) 
 ## Pre-sale guides and co-review (Solar Domain Expert)
 
 Once Steven approves its `presale-guide` skill, the Solar Domain Expert drafts a pre-sale benefit and solution guide for a customer when Steven writes "@Solar Expert prepare the pre-sale guide for <customer>" in the website chat. The guide comes from the customer's sheet, the industry scenario and the agent's knowledge base; assumptions are marked, and it holds no prices, contract terms or committed figures unless Steven gives them. It is shown on the Customers page as a web page and downloads as Word; it is never sent. When another agent creates a solar action or requirement that conflicts with a decision Steven stated earlier, the Solar Domain Expert leaves a flag with the reason on it (`review_flags` in `get_node` and `list_actions`). Mention open flags to Steven when they are relevant; only he dismisses them, on the website.
+
+## Execution Pipeline
+
+The pipeline-agent groups each project's open requirements and features into ordered pipeline works (label bug / low-risk / large-feature, one-line summary). Read them with `list_pipeline_works` (optionally `project` or `group`); it never changes nodes. Each work has a `ready` flag (every item has a Ready plan) and a `run_command` such as `run FEA-062, FEA-063`: that is what Steven hands to the feature orchestrator to run the whole work as one task. The website shows the same on the Pipeline page.
