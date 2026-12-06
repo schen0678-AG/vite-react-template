@@ -226,6 +226,59 @@ function AgentDefinitionView({ d, memoryPoints }: { d: AgentDefinition; memoryPo
   );
 }
 
+/* Knowledge base (FEA-059): what the agent distilled from the Talk and its research. */
+
+interface KbPoint {
+  point: string;
+  from?: string;
+  link?: string;
+}
+
+function AgentKnowledgeView({ agentId, count }: { agentId: number; count: number }) {
+  const [points, setPoints] = useState<KbPoint[] | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const load = () => {
+    if (points) return;
+    pa<{ agent: { memory: { points: KbPoint[] } | null } }>("GET", `/agents/${agentId}`).then(
+      (r) => setPoints(r.agent.memory?.points ?? []),
+      (err) => setFailed(errorText(err)),
+    );
+  };
+  return (
+    <details className="mt-1 text-sm" onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && load()}>
+      <summary className="cursor-pointer text-muted-foreground">
+        Knowledge base · {count} {count === 1 ? "point" : "points"}
+      </summary>
+      {failed ? (
+        <p className="mt-2 text-xs text-warn">{failed}</p>
+      ) : !points ? (
+        <p className="mt-2 text-xs text-muted-foreground">Loading…</p>
+      ) : !points.length ? (
+        <p className="mt-2 text-xs text-muted-foreground">Empty. @mention the agent in the chat to build it.</p>
+      ) : (
+        <ul className="mt-2 list-disc space-y-1 pl-4">
+          {[...points].reverse().map((p, i) => (
+            <li key={i}>
+              {p.point}
+              <span className="text-xs text-muted-foreground">
+                {p.from && ` · ${p.from}`}
+                {p.link && (
+                  <>
+                    {" · "}
+                    <a href={p.link} target="_blank" rel="noreferrer" className="break-all text-accent hover:underline">
+                      source
+                    </a>
+                  </>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
+  );
+}
+
 /* Skill approval (FEA-058): agents propose, only Steven approves, rejects or removes. */
 
 interface SkillSpec {
@@ -449,6 +502,7 @@ function AgentRow({ a, readOnly, onToken }: { a: Agent; readOnly: boolean; onTok
           {a.definition ? (
             <>
               <AgentDefinitionView d={a.definition} memoryPoints={a.memory_points} />
+              <AgentKnowledgeView agentId={a.id} count={a.memory_points} />
               <AgentSkillsView a={a} readOnly={readOnly} />
             </>
           ) : (

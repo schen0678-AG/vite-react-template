@@ -177,6 +177,15 @@ A skill joins an agent's `approved_skills` only when Steven approves it. Code: `
 - Run-time gate: the container scheduler reads `skills:` from `.claude/agents/<name>.md` and compares it with `get_my_skills`. Any skill not approved → no Claude run; pending tasks are failed with "Missing skill: … not approved", the reason shows under the agent in Settings, and pa-inbox leaves emails unread until the skill is approved. Phase 3 calls `assertSkillApproved` before any in-Worker agent turn.
 - An agent asked for work outside its approved skills does nothing else: it calls `propose_skill` with a `missing_note` and ends the task as failed ("Missing skill: <name>, proposal filed").
 
+## @mention in the Talk and the agent knowledge base (REQ-006 phase 3, FEA-059)
+
+- **One Talk.** Agents have no chat window of their own. In the website chat, `@Solar Expert ...` (or `@Solar Domain Expert`, `@solar-expert`) makes that agent answer the turn instead of the assistant (`src/worker/pa/talk.ts`, `runAgentTurn`). Typing `@` lists enabled agents that have a seven-field definition. A switched-off agent replies that it is off.
+- **What the agent may do.** Built-in, no skill needed: answer, search the web (`web_search_20260209`, at most 5 searches per turn) and update its knowledge base (`remember`). Output formats (customer sheet, guide) go through `run_skill`, which calls `assertSkillApproved`; when refused the agent does nothing else and files a proposal (`propose_skill`). It gets no PA write tools, no email, no drafts.
+- **Knowledge base.** `agent_memory.points_yaml` (`point`, `from`, `link`). Research points must carry their source link; every point passes the sensitive-data check; duplicates are skipped; the newest 300 are kept. Settings -> Agents -> Knowledge base lists them. To clear one agent's base: `npx wrangler d1 execute agentlytics --remote --command "UPDATE agent_memory SET points_yaml = 'points: []' WHERE agent_id = <id>"`.
+- **No @mention.** No agent speaks. When Steven states solar facts, the assistant's own Sonnet call adds them silently with the chat-only `note_for_agent` tool (`from: Steven in the Talk, <date>`). The tool is not in `PA_TOOLS`, so the MCP tool definitions stay unchanged.
+- **Web search.** On by default. Set the Worker variable `PA_WEB_SEARCH=off` to turn it off; the agent also drops the tool by itself if the API rejects it. Without search, research answers say that live search is off.
+- **Cost.** Agent turns use the paid API (Sonnet) and count toward the chat usage figure, web searches at US$10 per 1,000.
+
 ## Backup = D1 Time Travel (point-in-time recovery)
 
 Time Travel is always on for D1 (30 days on the paid plan, 7 on free). There is no change log — use this to undo an overwrite mistake.

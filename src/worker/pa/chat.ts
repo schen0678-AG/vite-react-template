@@ -12,6 +12,16 @@ import { z } from "zod";
 import manual from "./instructions.md?raw";
 import { PA_TOOLS, ToolError, executeTool } from "./tools";
 import { WriteError } from "./writes";
+import {
+  NOTE_FOR_AGENT_TOOL,
+  WEB_SEARCH_MICRO_USD,
+  agentTopicsPrompt,
+  findMention,
+  loadTalkAgents,
+  noteForAgent,
+  runAgentTurn,
+  type TalkAgent,
+} from "./talk";
 import type { PaEnv } from "./web";
 
 export const DEFAULT_MODEL = "claude-sonnet-5-5";
@@ -46,6 +56,8 @@ export const SYSTEM_PROMPT = WEBSITE_PREAMBLE + manual;
 
 const CHAT_TOOLS = PA_TOOLS.filter((t) => t.name !== "get_instructions");
 
+// note_for_agent (FEA-059) is a chat-only tool: never in PA_TOOLS, so the MCP
+// tool definitions stay unchanged.
 function toolDefinitions(): Anthropic.Tool[] {
   const defs = CHAT_TOOLS.map((t): Anthropic.Tool => {
     const schema = z.toJSONSchema(z.object(t.shape ?? {})) as Record<string, unknown>;
@@ -56,6 +68,7 @@ function toolDefinitions(): Anthropic.Tool[] {
       input_schema: schema as Anthropic.Tool.InputSchema,
     };
   });
+  defs.push(NOTE_FOR_AGENT_TOOL);
   // One cache breakpoint after the tools (tools render before system).
   defs[defs.length - 1] = { ...defs[defs.length - 1], cache_control: { type: "ephemeral" } };
   return defs;
@@ -75,6 +88,8 @@ export type ChatEvent =
   | { type: "text"; text: string }
   | { type: "tool"; name: string; ok: boolean; summary: string }
   | { type: "error"; error: string }
+  | { type: "speaker"; agent: { name: string; label: string } }
+  | { type: "memory"; agent: { name: string; label: string }; added: number; total: number }
   | { type: "done" };
 
 /** The slice of the Anthropic client the loop uses (a fake one in tests). */
@@ -110,11 +125,12 @@ export function costOf(model: string, usage: Anthropic.Usage): number {
     usage.input_tokens * p.input +
       (usage.cache_creation_input_tokens ?? 0) * p.input * 1.25 +
       (usage.cache_read_input_tokens ?? 0) * p.cacheRead +
-      usage.output_tokens * p.output,
+      usage.output_tokens * p.output +
+      (usage.server_tool_use?.web_search_requests ?? 0) * WEB_SEARCH_MICRO_USD,
   );
 }
 
-async function recordUsage(db: D1Database, userId: string, model: string, usage: Anthropic.Usage) {
+export async function recordUsage(db: D1Database, userId: string, model: string, usage: Anthropic.Usage) {
   const input = usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
   await db
     .prepare(
@@ -138,6 +154,7 @@ export function pickModel(turns: ChatTurn[]): string {
 /** One-line description of a tool result for the activity chips. */
 function summarise(name: string, value: unknown): string {
   const v = value as Record<string, Record<string, unknown> | undefined> | null;
+  if (name === NOTE_FOR_AGENT_TOOL.name && v?.agent) return `${v.agent.title} knowledge base +${(value as { added: number }).added}`;
   const node = v?.node ?? v?.action ?? v?.draft ?? v?.contact;
   if (node && typeof node === "object") {
     const label = [node.code, node.title ?? node.subject ?? node.name].filter(Boolean).join(" ");
@@ -152,9 +169,11 @@ export async function runChat(opts: {
   turns: ChatTurn[];
   client: ChatClient;
   writingStyle?: string;
+  agents?: TalkAgent[];
   emit: (event: ChatEvent) => void | Promise<void>;
 }): Promise<void> {
   const { db, userId, client, emit } = opts;
+  const topics = agentTopicsPrompt(opts.agents ?? (await loadTalkAgents(db, userId)));
   const model = pickModel(opts.turns);
   const messages: Anthropic.MessageParam[] = opts.turns.map((t) => ({ role: t.role, content: t.content }));
   const system: Anthropic.TextBlockParam[] = [
@@ -163,7 +182,8 @@ export async function runChat(opts: {
       type: "text",
       text:
         `Today is ${new Date().toISOString().slice(0, 10)}.` +
-        (opts.writingStyle ? `\nSteven's writing style for drafts: ${opts.writingStyle}` : ""),
+        (opts.writingStyle ? `\nSteven's writing style for drafts: ${opts.writingStyle}` : "") +
+        (topics ? `\n\n${topics}` : ""),
     },
   ];
 
@@ -191,7 +211,10 @@ export async function runChat(opts: {
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const block of toolUses) {
       try {
-        const value = await executeTool(db, userId, block.name, block.input);
+        const value =
+          block.name === NOTE_FOR_AGENT_TOOL.name
+            ? await noteForAgent(db, userId, block.input)
+            : await executeTool(db, userId, block.name, block.input);
         await emit({ type: "tool", name: block.name, ok: true, summary: summarise(block.name, value) });
         results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(value) });
       } catch (err) {
@@ -263,9 +286,29 @@ export function registerChatRoutes(web: Hono<PaEnv>) {
     const encoder = new TextEncoder();
     const emit = (event: ChatEvent) => writer.write(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
 
+    // FEA-059: an @mentioned agent answers this turn instead of the assistant.
+    const agents = await loadTalkAgents(db, userId);
+    const mentioned = findMention(turns[turns.length - 1].content, agents);
+    const webSearch = (c.env as unknown as { PA_WEB_SEARCH?: string }).PA_WEB_SEARCH !== "off";
+
     const run = (async () => {
       try {
-        await runChat({ db, userId, turns, client: clientFactory(c.env), writingStyle: settings?.writing_style, emit });
+        const client = clientFactory(c.env);
+        if (mentioned) {
+          await runAgentTurn({
+            db,
+            userId,
+            agent: mentioned,
+            turns,
+            client,
+            model: DEFAULT_MODEL,
+            webSearch,
+            emit,
+            recordUsage: (model, usage) => recordUsage(db, userId, model, usage),
+          });
+        } else {
+          await runChat({ db, userId, turns, client, writingStyle: settings?.writing_style, agents, emit });
+        }
       } catch (err) {
         console.error("chat failed", err);
         const message =

@@ -2,9 +2,13 @@
 // each tool it ran as a small line. Nothing waits for confirmation: deletes,
 // merges and moves run directly (FEA-030). The conversation lives only in this
 // browser tab.
+//
+// @mention (FEA-059): "@Solar Expert …" is answered by that agent instead of
+// the assistant; its replies carry its label and a knowledge-base chip. Typing
+// "@" lists the agents that can be mentioned.
 
-import { useEffect, useRef, useState } from "react";
-import { ApiError, errorText, headers, loginUrl, notifyChanged } from "../lib/api";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, errorText, headers, loginUrl, notifyChanged, pa } from "../lib/api";
 import { Button, Textarea } from "../ui";
 import { cn } from "../lib/utils";
 import { Linkify } from "./common";
@@ -15,17 +19,34 @@ interface ToolLine {
   summary: string;
 }
 
+interface Speaker {
+  name: string;
+  label: string;
+}
+
 interface UiMessage {
   role: "user" | "assistant";
   text: string;
   tools?: ToolLine[];
   error?: string;
+  /** Set when an @mentioned agent answered instead of the assistant. */
+  speaker?: Speaker;
+  memory?: { added: number; total: number };
+}
+
+interface MentionAgent {
+  name: string;
+  description: string;
+  enabled: boolean;
+  has_definition: boolean;
 }
 
 type ChatEvent =
   | { type: "text"; text: string }
   | { type: "tool"; name: string; ok: boolean; summary: string }
   | { type: "error"; error: string }
+  | { type: "speaker"; agent: Speaker }
+  | { type: "memory"; agent: Speaker; added: number; total: number }
   | { type: "done" };
 
 const STORE_KEY = "pa_chat";
@@ -38,16 +59,68 @@ function load(): UiMessage[] {
   }
 }
 
-/** What the server sees: the visible text turns. */
+/** What the server sees: the visible text turns (an agent's reply is prefixed with its label). */
 function toTurns(messages: UiMessage[]) {
-  return messages.map((m) => ({ role: m.role, content: m.text.trim() })).filter((m) => m.content);
+  return messages
+    .map((m) => ({ role: m.role, content: m.text.trim() ? (m.speaker ? `[${m.speaker.label}] ${m.text.trim()}` : m.text.trim()) : "" }))
+    .filter((m) => m.content);
 }
+
+const URL_RE = /(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/;
+
+/** Linkify plus clickable web links (agent sources). */
+function RichText({ text }: { text: string }) {
+  const parts = text.split(URL_RE);
+  return (
+    <>
+      {parts.map((part, i) =>
+        i % 2 === 1 ? (
+          <a key={i} href={part} target="_blank" rel="noreferrer" className="break-all text-accent hover:underline">
+            {part}
+          </a>
+        ) : (
+          <Fragment key={i}>
+            <Linkify text={part} />
+          </Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
+const mentionLabel = (a: MentionAgent) => a.description.trim() || a.name;
 
 export function ChatPanel({ readOnly }: { readOnly: boolean }) {
   const [messages, setMessages] = useState<UiMessage[]>(load);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
+  const [agents, setAgents] = useState<MentionAgent[]>([]);
+
+  useEffect(() => {
+    if (readOnly) return;
+    pa<{ agents: MentionAgent[] }>("GET", "/agents").then(
+      (r) => setAgents(r.agents.filter((a) => a.enabled && a.has_definition)),
+      () => setAgents([]),
+    );
+  }, [readOnly]);
+
+  // "@" at the end of the input (after a space or at the start) lists matching agents.
+  const mentionQuery = /(?:^|\s)@([\p{L}\p{N} -]{0,30})$/u.exec(input)?.[1];
+  const suggestions = useMemo(
+    () =>
+      mentionQuery === undefined
+        ? []
+        : agents.filter((a) => {
+            const q = mentionQuery.trim().toLowerCase();
+            const labels = [mentionLabel(a).toLowerCase(), a.name.replace(/-/g, " ")];
+            if (labels.includes(q)) return false; // already complete
+            return !q || labels.some((l) => l.startsWith(q));
+          }),
+    [agents, mentionQuery],
+  );
+  const pickMention = (a: MentionAgent) =>
+    setInput((v) => v.replace(/@([\p{L}\p{N} -]{0,30})$/u, `@${mentionLabel(a)} `));
 
   useEffect(() => {
     try {
@@ -97,6 +170,11 @@ export function ChatPanel({ readOnly }: { readOnly: boolean }) {
           if (!line.startsWith("data:")) continue;
           const event = JSON.parse(line.slice(5)) as ChatEvent;
           if (event.type === "text") patchLast((m) => ({ ...m, text: m.text + event.text }));
+          else if (event.type === "speaker") patchLast((m) => ({ ...m, speaker: event.agent }));
+          else if (event.type === "memory") {
+            const { added, total } = event;
+            patchLast((m) => ({ ...m, memory: { added: (m.memory?.added ?? 0) + added, total } }));
+          }
           else if (event.type === "tool") {
             wrote ||= event.ok;
             patchLast((m) => ({ ...m, tools: [...(m.tools ?? []), event] }));
@@ -131,6 +209,16 @@ export function ChatPanel({ readOnly }: { readOnly: boolean }) {
             </div>
           ) : (
             <div key={i} className="max-w-[92%] text-sm leading-relaxed">
+              {m.speaker && (
+                <p className="mb-1 text-xs font-medium text-accent">
+                  {m.speaker.label}
+                  {m.memory && m.memory.added > 0 && (
+                    <span className="ml-2 font-normal text-muted-foreground">
+                      knowledge base +{m.memory.added} ({m.memory.total} points)
+                    </span>
+                  )}
+                </p>
+              )}
               {!!m.tools?.length && (
                 <ul className="mb-2 space-y-0.5 text-xs text-muted-foreground">
                   {m.tools.map((t, j) => (
@@ -142,7 +230,7 @@ export function ChatPanel({ readOnly }: { readOnly: boolean }) {
               )}
               {m.text ? (
                 <div className="whitespace-pre-wrap">
-                  <Linkify text={m.text} />
+                  <RichText text={m.text} />
                 </div>
               ) : busy && i === messages.length - 1 ? (
                 <span className="text-muted-foreground">Thinking…</span>
@@ -155,14 +243,37 @@ export function ChatPanel({ readOnly }: { readOnly: boolean }) {
       </div>
       <div className="sticky bottom-0 bg-background pb-3 pt-2">
         <div className="relative">
+          {suggestions.length > 0 && (
+            <ul className="absolute bottom-full left-0 mb-1 w-64 rounded-pa border border-border bg-background py-1 text-sm shadow-sm">
+              {suggestions.map((a) => (
+                <li key={a.name}>
+                  <button
+                    type="button"
+                    className="w-full px-3 py-1.5 text-left hover:bg-muted"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      pickMention(a);
+                    }}
+                  >
+                    {mentionLabel(a)} <span className="text-xs text-muted-foreground">@{a.name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <Textarea
             value={input}
             disabled={readOnly}
-            placeholder={readOnly ? "Chat is off while viewing another user" : "Message the assistant…"}
+            placeholder={readOnly ? "Chat is off while viewing another user" : "Message the assistant, or @mention an agent…"}
             rows={2}
             className="min-h-14 resize-none pr-20"
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
+              if ((e.key === "Tab" || e.key === "Enter") && suggestions.length === 1 && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                pickMention(suggestions[0]);
+                return;
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 void send();
