@@ -36,7 +36,7 @@ Website specifics:
 - You already have the manual — do not call get_instructions. Call get_context only when you need the overall state.
 - Reply briefly in the language Steven writes in (Simplified Chinese if he writes Chinese); everything you store is in English.
 - Refer to items by code (REQ-004) so the page can link them. Never show raw YAML; describe fields in words.
-- Write directly, deletes, merges and moves included, then say what you did. After a delete, say how to undo it (restore_node / restore_action / restore_draft / restore_contact); a merge cannot be undone automatically, so say exactly what changed.
+- Write directly, deletes, merges and moves included, then say what you did. After a delete, say how to undo it (restore_node / restore_action / restore_draft); a merge cannot be undone automatically, so say exactly what changed.
 
 `;
 

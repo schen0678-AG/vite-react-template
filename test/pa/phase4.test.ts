@@ -140,7 +140,6 @@ describe("Agent tool set", () => {
       "merge_nodes",
       "move_node",
       "restore_node",
-      "restore_contact",
       "mark_draft_sent",
     ]) {
       expect(names).not.toContain(banned);

@@ -690,27 +690,6 @@ export async function deleteContact(db: D1Database, userId: string, id: number) 
   return { deleted: res.name };
 }
 
-export async function restoreContact(db: D1Database, userId: string, id: number) {
-  const contact = await db
-    .prepare("SELECT id, email FROM contacts WHERE user_id = ? AND id = ? AND deleted_at IS NOT NULL")
-    .bind(userId, id)
-    .first<{ id: number; email: string }>();
-  if (!contact) throw new WriteError(`Not found: deleted contact ${id}`);
-  if (contact.email) {
-    const live = await db
-      .prepare("SELECT id FROM contacts WHERE user_id = ? AND deleted_at IS NULL AND lower(email) = lower(?)")
-      .bind(userId, contact.email)
-      .first<{ id: number }>();
-    if (live) throw new WriteError(`A live contact (${live.id}) already has ${contact.email} — delete that one first`);
-  }
-  await db.prepare("UPDATE contacts SET deleted_at = NULL WHERE user_id = ? AND id = ?").bind(userId, id).run();
-  const restored = await db
-    .prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE user_id = ? AND id = ?`)
-    .bind(userId, id)
-    .first();
-  return { contact: restored };
-}
-
 /* ── Attachment references ─────────────────────────────────── */
 
 // A reference only: the file stays where it is (the PA Gmail message, or
