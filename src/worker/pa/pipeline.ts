@@ -5,6 +5,7 @@
 // The work / personal group is derived from the project's tags on every read.
 // Every statement is scoped by user_id; another user's row reads as missing.
 
+import { parse as parseYaml } from "yaml";
 import { tagInfo, type TagInfo } from "./tags";
 import { WriteError } from "./writes";
 
@@ -289,4 +290,262 @@ export async function listPipelineWorks(db: D1Database, userId: string, opts: { 
     .bind(...binds)
     .all<WorkRow>();
   return withItems(db, userId, results);
+}
+
+/* ── Regrouping (FEA-063) ──────────────────────────────────── */
+
+// pipeline-agent regroups one project at a time. A project's "last change" is
+// the latest updated_at / deleted_at over its requirements and features
+// (deleted rows included) and over every node its pipeline works point at, so
+// a node moved to another project or deleted also re-queues its old project.
+
+/** Statuses that count as open work; implemented and parked items are left out. */
+export const OPEN_STATUSES = ["proposed", "active"] as const;
+const OPEN_SQL = `('${OPEN_STATUSES.join("', '")}')`;
+
+/** Minutes a project's items must sit unedited before pipeline-agent regroups it. */
+export const PIPELINE_QUIET_MINUTES = 5;
+
+/** SQL expression (needs `p` = the project row) for the project's last change. */
+const LAST_CHANGE = `(
+  SELECT max(max(n.updated_at, COALESCE(datetime(n.deleted_at), n.updated_at))) FROM nodes n
+  WHERE n.user_id = p.user_id AND (
+    (n.type = 'requirement' AND n.parent_id = p.id)
+    OR (n.type = 'feature' AND n.parent_id IN (
+      SELECT r.id FROM nodes r WHERE r.user_id = p.user_id AND r.type = 'requirement' AND r.parent_id = p.id))
+    OR n.id IN (
+      SELECT i.node_id FROM pipeline_work_items i JOIN pipeline_works w ON w.id = i.work_id
+      WHERE w.user_id = p.user_id AND w.project_id = p.id)))`;
+
+/** SQL expression (needs `p`): the project has at least one open requirement or feature. */
+const HAS_OPEN = `EXISTS (
+  SELECT 1 FROM nodes n
+  WHERE n.user_id = p.user_id AND n.deleted_at IS NULL AND n.status IN ${OPEN_SQL} AND (
+    (n.type = 'requirement' AND n.parent_id = p.id)
+    OR (n.type = 'feature' AND n.parent_id IN (
+      SELECT r.id FROM nodes r WHERE r.user_id = p.user_id AND r.type = 'requirement'
+        AND r.parent_id = p.id AND r.deleted_at IS NULL))))`;
+
+/**
+ * Projects due for regrouping, oldest change first: live and not parked, with
+ * open items or existing pipeline works, changed since the last run and quiet
+ * for PIPELINE_QUIET_MINUTES.
+ */
+export const PIPELINE_DUE = `
+  SELECT 'node' AS kind, id, code, type, title, summary FROM (
+    SELECT p.id, p.code, p.type, p.title, p.summary, ${LAST_CHANGE} AS last_change, ${HAS_OPEN} AS has_open,
+           EXISTS (SELECT 1 FROM pipeline_works w WHERE w.user_id = p.user_id AND w.project_id = p.id) AS has_works,
+           (SELECT grouped_at FROM pipeline_runs pr WHERE pr.user_id = p.user_id AND pr.project_id = p.id) AS grouped_at
+    FROM nodes p
+    WHERE p.user_id = ?1 AND p.type = 'project' AND p.deleted_at IS NULL AND p.status != 'parked')
+  WHERE (has_open OR has_works) AND last_change IS NOT NULL
+    AND (grouped_at IS NULL OR last_change > grouped_at)
+    AND last_change <= datetime('now', '-${PIPELINE_QUIET_MINUTES} minutes')
+  ORDER BY last_change, id`;
+
+/** The project's last change (see LAST_CHANGE), or null when it has no items. */
+export async function projectLastChange(db: D1Database, userId: string, projectId: number): Promise<string | null> {
+  const row = await db
+    .prepare(`SELECT ${LAST_CHANGE} AS last_change FROM nodes p WHERE p.user_id = ? AND p.id = ?`)
+    .bind(userId, projectId)
+    .first<{ last_change: string | null }>();
+  return row?.last_change ?? null;
+}
+
+function yamlDescription(text: string | null): string {
+  if (!text?.trim()) return "";
+  try {
+    const data = parseYaml(text) as Record<string, unknown> | null;
+    return typeof data?.description === "string" ? data.description.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+export interface PipelineContextItem {
+  code: string;
+  type: "requirement" | "feature";
+  requirement: string | null;
+  title: string;
+  summary: string;
+  status: string;
+  tags: string[];
+  description: string;
+}
+
+/**
+ * Everything pipeline-agent needs to regroup one project: its open
+ * requirements and features (with tags and the description text, where
+ * dependencies are named), the current pipeline works and the last change it
+ * must pass back to set_project_pipeline.
+ */
+export async function projectPipelineContext(db: D1Database, userId: string, project: string | number) {
+  const p = await findProject(db, userId, project);
+  const meta = await db
+    .prepare("SELECT code, title, summary, tags FROM nodes WHERE user_id = ? AND id = ?")
+    .bind(userId, p.id)
+    .first<{ code: string; title: string; summary: string; tags: string }>();
+  const { results } = await db
+    .prepare(
+      `SELECT n.code, n.type, n.title, n.summary, n.status, n.tags, n.detail_yaml, r.code AS req_code, r.tags AS req_tags
+       FROM nodes n LEFT JOIN nodes r ON r.id = n.parent_id AND n.type = 'feature'
+       WHERE n.user_id = ?1 AND n.deleted_at IS NULL AND n.status IN ${OPEN_SQL} AND (
+         (n.type = 'requirement' AND n.parent_id = ?2)
+         OR (n.type = 'feature' AND r.type = 'requirement' AND r.parent_id = ?2 AND r.deleted_at IS NULL))
+       ORDER BY COALESCE(r.sort_order, n.sort_order), COALESCE(r.id, n.id), n.type DESC, n.sort_order, n.id`,
+    )
+    .bind(userId, p.id)
+    .all<{
+      code: string;
+      type: "requirement" | "feature";
+      title: string;
+      summary: string | null;
+      status: string;
+      tags: string;
+      detail_yaml: string | null;
+      req_code: string | null;
+      req_tags: string | null;
+    }>();
+  const items: PipelineContextItem[] = results.map((n) => ({
+    code: n.code,
+    type: n.type,
+    requirement: n.type === "feature" ? n.req_code : null,
+    title: n.title,
+    summary: n.summary ?? "",
+    status: n.status,
+    tags: tagInfo(n.tags, n.type === "feature" ? n.req_tags : meta!.tags, n.type === "feature" ? meta!.tags : undefined)
+      .effective_tags,
+    description: yamlDescription(n.detail_yaml),
+  }));
+  return {
+    project: { code: meta!.code, title: meta!.title, summary: meta!.summary ?? "", group: tagInfo(meta!.tags).runs_on },
+    items,
+    pipeline_works: await listPipelineWorks(db, userId, { project: p.id }),
+    last_change: await projectLastChange(db, userId, p.id),
+  };
+}
+
+export interface ReplaceWorkInput {
+  title: string;
+  summary?: string;
+  label: string;
+  codes: string[];
+}
+
+/**
+ * Replaces the whole grouping of one project in a single batch: the project's
+ * pipeline works are deleted (items cascade), the listed nodes are taken out of
+ * any other project's works, and the new works are inserted in the given order.
+ * Every code must be an open requirement or feature of this project, listed
+ * once across all works. An empty list clears the project. Never writes nodes.
+ */
+export async function replaceProjectPipeline(
+  db: D1Database,
+  userId: string,
+  project: string | number,
+  works: ReplaceWorkInput[],
+) {
+  const p = await findProject(db, userId, project);
+  if (!Array.isArray(works)) throw new WriteError("Validation failed", [{ field: "works", reason: "must be a list" }]);
+
+  const errors: { field: string; reason: string }[] = [];
+  const all: string[] = [];
+  works.forEach((w, i) => {
+    if (typeof w?.title !== "string" || !w.title.trim()) errors.push({ field: `works[${i}].title`, reason: "required" });
+    if (!PIPELINE_LABELS.includes(w?.label as PipelineLabel)) {
+      errors.push({ field: `works[${i}].label`, reason: `must be one of ${PIPELINE_LABELS.join(", ")}` });
+    }
+    if (!Array.isArray(w?.codes) || !w.codes.length) {
+      errors.push({ field: `works[${i}].codes`, reason: "at least one code is required" });
+    } else all.push(...w.codes.map((c) => String(c).trim().toUpperCase()));
+  });
+  const dup = all.find((c, i) => all.indexOf(c) !== i);
+  if (dup) errors.push({ field: "works", reason: `${dup} is listed twice` });
+  if (errors.length) throw new WriteError("Validation failed", errors);
+
+  const byCode = new Map<string, { id: number; project_id: number | null; status: string }>();
+  if (all.length) {
+    const { results } = await db
+      .prepare(
+        `SELECT n.id, n.code, n.status,
+                CASE WHEN n.type = 'requirement' THEN n.parent_id ELSE r.parent_id END AS project_id
+         FROM nodes n LEFT JOIN nodes r ON r.id = n.parent_id AND n.type = 'feature' AND r.deleted_at IS NULL
+         WHERE n.user_id = ? AND n.deleted_at IS NULL AND n.type IN ('requirement', 'feature')
+           AND n.code IN (${all.map(() => "?").join(", ")})`,
+      )
+      .bind(userId, ...all)
+      .all<{ id: number; code: string; status: string; project_id: number | null }>();
+    for (const r of results) byCode.set(r.code, r);
+  }
+  for (const code of all) {
+    const row = byCode.get(code);
+    if (!row) errors.push({ field: "codes", reason: `${code} not found (must be a live requirement or feature)` });
+    else if (row.project_id !== p.id) errors.push({ field: "codes", reason: `${code} is not under this project` });
+    else if (!(OPEN_STATUSES as readonly string[]).includes(row.status)) {
+      errors.push({ field: "codes", reason: `${code} is ${row.status}, not open work` });
+    }
+  }
+  if (errors.length) throw new WriteError("Validation failed", errors);
+
+  const nodeIds = all.map((c) => byCode.get(c)!.id);
+  const stmts: D1PreparedStatement[] = [
+    db.prepare("DELETE FROM pipeline_works WHERE user_id = ? AND project_id = ?").bind(userId, p.id),
+  ];
+  if (nodeIds.length) {
+    stmts.push(
+      db
+        .prepare(`DELETE FROM pipeline_work_items WHERE user_id = ? AND node_id IN (${nodeIds.map(() => "?").join(", ")})`)
+        .bind(userId, ...nodeIds),
+    );
+  }
+  // Ids are taken inside the batch: each work's items find it by (project, sort_order).
+  works.forEach((w, i) => {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO pipeline_works (user_id, project_id, title, summary, label, sort_order) VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(userId, p.id, w.title.trim(), (w.summary ?? "").trim(), w.label, i),
+    );
+    w.codes.forEach((c, position) => {
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO pipeline_work_items (user_id, work_id, node_id, position)
+             VALUES (?1, (SELECT id FROM pipeline_works WHERE user_id = ?1 AND project_id = ?2 AND sort_order = ?3), ?4, ?5)`,
+          )
+          .bind(userId, p.id, i, byCode.get(String(c).trim().toUpperCase())!.id, position),
+      );
+    });
+  });
+  // A work left empty in another project by the move above is removed.
+  stmts.push(
+    db
+      .prepare(
+        `DELETE FROM pipeline_works WHERE user_id = ? AND NOT EXISTS (
+           SELECT 1 FROM pipeline_work_items i WHERE i.work_id = pipeline_works.id)`,
+      )
+      .bind(userId),
+  );
+  await db.batch(stmts);
+  return listPipelineWorks(db, userId, { project: p.id });
+}
+
+/** Records a regroup run of a project (pipeline_runs only). */
+export async function recordPipelineRun(
+  db: D1Database,
+  userId: string,
+  projectId: number,
+  groupedAt: string,
+  status: "done" | "failed",
+  error: string | null = null,
+) {
+  await db
+    .prepare(
+      `INSERT INTO pipeline_runs (user_id, project_id, grouped_at, status, last_error) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (user_id, project_id) DO UPDATE SET grouped_at = excluded.grouped_at, status = excluded.status,
+         last_error = excluded.last_error, updated_at = datetime('now')`,
+    )
+    .bind(userId, projectId, groupedAt, status, error)
+    .run();
 }

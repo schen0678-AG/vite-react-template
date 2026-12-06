@@ -15,6 +15,14 @@ import { handleMcp } from "./mcp";
 import { validate, type FieldError } from "./validate";
 import { listSkills, proposeSkill, sydneyDate } from "./skills";
 import { SHEET_TOOL_DESCRIPTION, applySheetUpdate, sheetShape } from "./sheets";
+import {
+  PIPELINE_DUE,
+  PIPELINE_QUIET_MINUTES,
+  projectLastChange,
+  projectPipelineContext,
+  recordPipelineRun,
+  replaceProjectPipeline,
+} from "./pipeline";
 
 export const AGENT_TOKEN_PREFIX = "agt_";
 export const AGENT_NAME_RE = /^[a-z][a-z0-9-]{1,39}$/;
@@ -46,6 +54,15 @@ export const AGENT_PA_TOOLS = new Set([
  */
 export const TIDIER = "req-tidier";
 const TIDIER_PA_TOOLS = new Set(["get_instructions", "get_context", "search", "get_node"]);
+
+/**
+ * pipeline-agent (FEA-063) regroups one project's open work into pipeline
+ * works. Its tasks are due projects (PIPELINE_DUE), not handed-off records; it
+ * writes only pipeline tables, so it gets the same read tools as req-tidier
+ * and no node, action, draft or contact write tool.
+ */
+export const PIPELINE_AGENT = "pipeline-agent";
+const PIPELINE_SKILL_TOOLS = new Set(["get_my_skills", "propose_skill"]);
 
 export interface AgentCaller {
   agentId: number;
@@ -131,6 +148,9 @@ async function myTasks(db: D1Database, caller: AgentCaller) {
   if (caller.name === TIDIER) {
     return (await db.prepare(TIDY_DUE).bind(caller.userId).all()).results;
   }
+  if (caller.name === PIPELINE_AGENT) {
+    return (await db.prepare(PIPELINE_DUE).bind(caller.userId).all()).results;
+  }
   const [nodes, actions] = await db.batch([
     db
       .prepare(
@@ -155,6 +175,7 @@ async function findTask(db: D1Database, caller: AgentCaller, id: string | number
   const ref = parseRef(id);
   if (!ref) throw new ToolError(`Not found: ${id}`);
   if (caller.name === TIDIER) return findTidyNode(db, caller, id);
+  if (caller.name === PIPELINE_AGENT) return findPipelineProject(db, caller, id);
   const table = ref.by === "code" && ref.code.startsWith("ACT-") ? "actions" : "nodes";
   const rows =
     ref.by === "id"
@@ -199,6 +220,20 @@ async function findTidyNode(db: D1Database, caller: AgentCaller, id: string | nu
   return row;
 }
 
+/** pipeline-agent's tasks are projects: any live project of its owner. */
+async function findPipelineProject(db: D1Database, caller: AgentCaller, id: string | number) {
+  const ref = parseRef(id)!;
+  const row = await db
+    .prepare(
+      `SELECT 'nodes' AS t, id, code FROM nodes
+       WHERE user_id = ? AND ${ref.by === "id" ? "id" : "code"} = ? AND deleted_at IS NULL AND type = 'project'`,
+    )
+    .bind(caller.userId, ref.by === "id" ? ref.id : ref.code)
+    .first<{ t: "nodes"; id: number; code: string }>();
+  if (!row) throw new ToolError(`Not a project: ${id}`);
+  return row;
+}
+
 function yamlOf(text: unknown): Record<string, unknown> {
   if (typeof text !== "string" || !text.trim()) return {};
   try {
@@ -223,6 +258,7 @@ function peopleIn(detail: Record<string, unknown>): string[] {
 
 async function taskContext(db: D1Database, caller: AgentCaller, id: string | number) {
   const task = await findTask(db, caller, id);
+  if (caller.name === PIPELINE_AGENT) return projectPipelineContext(db, caller.userId, task.id);
   const record = (await getNode(db, caller.userId, task.code)) as Row | null;
   if (!record) throw new ToolError(`Not found: ${id}`);
 
@@ -343,6 +379,7 @@ export function agentTools(caller: AgentCaller): PaTool[] {
       run: async (db, _userId, { id, result, status }) => {
         const task = await findTask(db, caller, id);
         if (caller.name === TIDIER) return completeTidy(db, caller, task as Awaited<ReturnType<typeof findTidyNode>>, result, status);
+        if (caller.name === PIPELINE_AGENT) return completePipeline(db, caller, task, result, status);
         await db
           .prepare(
             `UPDATE ${task.t} SET agent_status = ?, last_error = ?, updated_at = datetime('now')
@@ -584,6 +621,76 @@ export function tidierTools(caller: AgentCaller): PaTool[] {
   ];
 }
 
+/* ── pipeline-agent (FEA-063) ──────────────────────────────── */
+
+/**
+ * Ends a regroup run (pipeline_runs only, never the nodes). done: the project
+ * counts as grouped up to its current last change if that change is quiet; an
+ * edit made during the run keeps it due. failed: grouped up to the current
+ * change with the reason, so there is no retry until the next edit.
+ */
+async function completePipeline(
+  db: D1Database,
+  caller: AgentCaller,
+  task: { id: number; code: string },
+  result: string,
+  status: "done" | "failed",
+) {
+  const last = await projectLastChange(db, caller.userId, task.id);
+  if (last) {
+    const quiet = await db
+      .prepare(`SELECT ? <= datetime('now', '-${PIPELINE_QUIET_MINUTES} minutes') AS quiet`)
+      .bind(last)
+      .first<{ quiet: number }>();
+    if (status === "failed") {
+      await recordPipelineRun(db, caller.userId, task.id, last, "failed", oneLine(result) || "failed");
+    } else if (quiet?.quiet) {
+      await recordPipelineRun(db, caller.userId, task.id, last, "done");
+    }
+  }
+  return { code: task.code, agent_status: status };
+}
+
+export function pipelineTools(caller: AgentCaller): PaTool[] {
+  return [
+    {
+      name: "set_project_pipeline",
+      title: "Save a project's pipeline works",
+      description:
+        "Replaces the whole Execution Pipeline grouping of one project: works in order, each with a title, a " +
+        "one-line summary, a label (bug, low-risk or large-feature) and its ordered requirement / feature codes. " +
+        "Every code must be an open item of this project and appear once. An empty list clears the project. " +
+        "expected_change is last_change from get_task_context: if anything changed since, nothing is written " +
+        "and the project is regrouped on a later run. Never changes requirements or features.",
+      shape: {
+        project: z.union([z.number().int(), z.string().min(1)]).describe("Project code (PRJ-001)"),
+        expected_change: z.string().min(1).describe("last_change from get_task_context"),
+        works: z
+          .array(
+            z.object({
+              title: z.string().min(1),
+              summary: z.string().describe("One line"),
+              label: z.enum(["bug", "low-risk", "large-feature"]),
+              codes: z.array(z.string().min(1)).min(1).describe("Ordered codes (FEA-001, REQ-001)"),
+            }),
+          )
+          .describe("Pipeline works in the order to do them"),
+      },
+      annotations: WRITE,
+      run: async (db, userId, { project, expected_change, works }) => {
+        const p = await findPipelineProject(db, caller, project);
+        const last = await projectLastChange(db, userId, p.id);
+        if (last !== expected_change) {
+          throw new ToolError(`${p.code} changed since you read it — nothing written; it will be regrouped on a later run`);
+        }
+        const saved = await replaceProjectPipeline(db, userId, p.id, works);
+        await recordPipelineRun(db, userId, p.id, expected_change, "done");
+        return { project: p.code, works: saved.map((w) => ({ title: w.title, label: w.label, codes: w.items.map((i) => i.code) })) };
+      },
+    },
+  ];
+}
+
 /** Every tool an agent token sees: its agent tools + the allowed PA tools. */
 /** Called after an agent's successful write to an action or requirement (FEA-061 co-review). */
 export type AgentWriteHook = (write: { caller: string; target: { type: "action" | "node"; id: number } }) => void;
@@ -620,6 +727,14 @@ export function toolsForAgent(caller: AgentCaller, onWrite?: AgentWriteHook): Pa
       ...agentTools(caller),
       ...skillTools(caller),
       ...tidierTools(caller),
+      ...PA_TOOLS.filter((t) => TIDIER_PA_TOOLS.has(t.name)),
+    ];
+  }
+  if (caller.name === PIPELINE_AGENT) {
+    return [
+      ...agentTools(caller),
+      ...skillTools(caller).filter((t) => PIPELINE_SKILL_TOOLS.has(t.name)),
+      ...pipelineTools(caller),
       ...PA_TOOLS.filter((t) => TIDIER_PA_TOOLS.has(t.name)),
     ];
   }

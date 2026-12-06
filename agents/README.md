@@ -1,6 +1,6 @@
 # Agentlytics agent container
 
-Runs Agentlytics sub agents (pa-inbox now; email-drafter, req-tidier and plan-writer in phase 5) on the laptop with headless Claude Code and the laptop's Claude subscription.
+Runs Agentlytics sub agents (pa-inbox now; email-drafter, req-tidier and plan-writer in phase 5; pipeline-agent from FEA-063 via `PA_TOKEN_PIPELINE_AGENT`) on the laptop with headless Claude Code and the laptop's Claude subscription.
 
 - Setup and go-live: `docs/pa-ops.md` → "Agent platform + pa-inbox (phase 4)".
 - Secrets live only in `agents/.env` (gitignored; template `.env.example`).

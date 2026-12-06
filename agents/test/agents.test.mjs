@@ -57,3 +57,12 @@ test("the repo's container agents declare only the skill their definition approv
     assert.deepEqual(unapprovedSkills(declaredSkills(repo, name), [{ name: skill, approved_on: "2026-12-06" }]), [], name);
   }
 });
+
+// FEA-063: pipeline-agent is picked up from PA_TOKEN_PIPELINE_AGENT and declares pipeline-grouping.
+test("pipeline-agent is discovered from its token and declares pipeline-grouping", () => {
+  assert.deepEqual(agentsFromEnv({ PA_TOKEN_PIPELINE_AGENT: "agt_p" }), [{ name: "pipeline-agent", token: "agt_p" }]);
+  const repo = path.resolve(import.meta.dirname, "..", "..");
+  assert.equal(agentDefined(repo, "pipeline-agent"), true);
+  assert.deepEqual(declaredSkills(repo, "pipeline-agent"), ["pipeline-grouping"]);
+  assert.deepEqual(unapprovedSkills(declaredSkills(repo, "pipeline-agent"), []), ["pipeline-grouping"]);
+});
