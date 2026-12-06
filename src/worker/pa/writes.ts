@@ -8,6 +8,7 @@
 import { nextCode } from "./codes";
 import { getDraft, getNode, parseRef, type Ref } from "./queries";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { prunePipeline } from "./pipeline";
 import { checkSensitive } from "./sensitive";
 import { conflictingPairs, tagsFromYaml } from "./tags";
 import { refreshContentHash } from "./tidy";
@@ -339,6 +340,8 @@ export async function updateNode(db: D1Database, userId: string, input: UpdateNo
     .bind(...binds, userId, node.id)
     .run();
   await refreshContentHash(db, userId, node.id);
+  // FEA-064: an item that is no longer open leaves its pipeline work at once.
+  if (input.status !== undefined) await prunePipeline(db, userId);
   return { node: await loadNode(db, userId, node.code), warnings: [] as string[] };
 }
 
@@ -400,6 +403,7 @@ export async function deleteNode(db: D1Database, userId: string, id: IdOrCode) {
     )
     .bind(userId, node.id, now())
     .all<{ code: string }>();
+  await prunePipeline(db, userId); // FEA-064
   return {
     deleted: res.results.map((r) => r.code).sort(),
     note: `Soft-deleted. restore_node("${node.code}") brings it back with the same codes.`,
@@ -486,6 +490,7 @@ export async function mergeNodes(db: D1Database, userId: string, input: MergeNod
   ]);
 
   await refreshContentHash(db, userId, target.id);
+  await prunePipeline(db, userId); // FEA-064: merged sources are soft-deleted
   const warnings = target.type === "requirement" ? await featureWarnings(db, userId, target.id) : [];
   return {
     merged: sources.map((s) => s.code),

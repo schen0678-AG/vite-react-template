@@ -26,7 +26,7 @@ Every item in `items` goes into exactly one pipeline work. Prefer features; list
 - **Bugs alone.** A feature tagged `bug` (or clearly a bug fix by its title) is its own work, label `bug`, unless it is a step inside a larger related work.
 - **Quick fixes.** Small, independent risk:low items that do not belong with anything get their own work, label `low-risk`; two or three unrelated quick fixes may share one.
 - **Large pieces.** A work of several related features, or anything tagged risk:high, is `large-feature`.
-- **Keep what works.** If the current grouping still fits, keep its titles and order; change only what the new or changed items require. Implemented, parked or deleted items are already left out of `items`, so they simply drop out.
+- **Keep what works.** If the current grouping still fits, keep its titles and order; change only what the new or changed items require. Implemented, parked or deleted items are already left out of `items`, so they simply drop out. They are also pruned from `pipeline_works` before your run, and a work left empty is already gone.
 
 ## 3. Order and words
 

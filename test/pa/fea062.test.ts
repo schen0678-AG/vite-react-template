@@ -81,9 +81,10 @@ describe("FEA-062 pipeline works", () => {
     ]);
 
     // References, not copies: a node change shows up on the next read.
-    await updateNode(db(), USER, { id: f1, title: "First feature renamed", status: "implemented" });
+    // (status stays open: FEA-064 prunes implemented / parked items from their work)
+    await updateNode(db(), USER, { id: f1, title: "First feature renamed", status: "proposed" });
     const again = await getPipelineWork(db(), USER, created.id);
-    expect(again!.items[1]).toEqual({ code: f1, type: "feature", title: "First feature renamed", status: "implemented" });
+    expect(again!.items[1]).toEqual({ code: f1, type: "feature", title: "First feature renamed", status: "proposed" });
 
     // Every pipeline write path leaves nodes untouched.
     const snap = await nodesSnapshot();

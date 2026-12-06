@@ -549,3 +549,32 @@ export async function recordPipelineRun(
     .bind(userId, projectId, groupedAt, status, error)
     .run();
 }
+
+/* ── Pruning (FEA-064) ─────────────────────────────────────── */
+
+/**
+ * Removes closed items from a user's pipeline works at once: a requirement or
+ * feature that is soft-deleted or no longer open (implemented, parked) leaves
+ * its work, and a work left empty is deleted. Positions keep their gaps; reads
+ * sort by position, so the order is unchanged. Moves are left to the regroup
+ * run (FEA-063 needs the old reference to re-queue the old project). Writes
+ * pipeline tables only, never nodes.
+ */
+export async function prunePipeline(db: D1Database, userId: string) {
+  const [items, works] = await db.batch([
+    db
+      .prepare(
+        `DELETE FROM pipeline_work_items WHERE user_id = ?1 AND node_id IN (
+           SELECT n.id FROM nodes n WHERE n.user_id = ?1
+             AND (n.deleted_at IS NOT NULL OR n.status NOT IN ${OPEN_SQL}))`,
+      )
+      .bind(userId),
+    db
+      .prepare(
+        `DELETE FROM pipeline_works WHERE user_id = ? AND NOT EXISTS (
+           SELECT 1 FROM pipeline_work_items i WHERE i.work_id = pipeline_works.id)`,
+      )
+      .bind(userId),
+  ]);
+  return { removed_items: items.meta.changes ?? 0, removed_works: works.meta.changes ?? 0 };
+}

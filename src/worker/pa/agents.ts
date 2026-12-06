@@ -19,6 +19,7 @@ import {
   PIPELINE_DUE,
   PIPELINE_QUIET_MINUTES,
   projectLastChange,
+  prunePipeline,
   projectPipelineContext,
   recordPipelineRun,
   replaceProjectPipeline,
@@ -149,6 +150,7 @@ async function myTasks(db: D1Database, caller: AgentCaller) {
     return (await db.prepare(TIDY_DUE).bind(caller.userId).all()).results;
   }
   if (caller.name === PIPELINE_AGENT) {
+    await prunePipeline(db, caller.userId); // FEA-064: closed items leave before any regroup
     return (await db.prepare(PIPELINE_DUE).bind(caller.userId).all()).results;
   }
   const [nodes, actions] = await db.batch([
