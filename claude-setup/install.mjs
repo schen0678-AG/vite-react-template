@@ -3,6 +3,9 @@
 // 1. Copies every skill in claude-setup/skills/ into ~/.claude/skills/.
 // 2. Adds allow rules for the Agenlytics and Claude Docs MCP tools to
 //    ~/.claude/settings.json, so Claude Code never prompts for them.
+// 3. `--machine personal|work` writes ~/.claude/agenlytics-machine.json, which
+//    tells feature-orchestrator which projects this machine may run (FEA-033).
+//    Without the flag an existing config is kept.
 // Safe to re-run: a second run changes nothing. No dependencies.
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -16,9 +19,19 @@ const ALLOW_RULES = [
   "mcp__agentlytics-local", // local MCP server entry, when configured
 ];
 
+const MACHINES = ["personal", "work"]; // the project tags of FEA-031
+
 const here = dirname(fileURLToPath(import.meta.url));
 const claudeDir = join(homedir(), ".claude");
 const changes = [];
+const warnings = [];
+
+const flag = process.argv.indexOf("--machine");
+const machine = flag >= 0 ? process.argv[flag + 1] : undefined;
+if (flag >= 0 && !MACHINES.includes(machine)) {
+  console.error(`--machine must be one of: ${MACHINES.join(", ")}`);
+  process.exit(1);
+}
 
 /* ── Skills ────────────────────────────────────────────────── */
 
@@ -62,4 +75,16 @@ if (missing.length) {
   for (const r of missing) changes.push(`allow rule ${r}`);
 }
 
+/* ── Machine config ────────────────────────────────────────── */
+
+const machinePath = join(claudeDir, "agenlytics-machine.json");
+const current = existsSync(machinePath) ? JSON.parse(readFileSync(machinePath, "utf8")).machine : undefined;
+if (machine && machine !== current) {
+  writeFileSync(machinePath, JSON.stringify({ machine }, null, 2) + "\n");
+  changes.push(`machine config: ${machine}`);
+} else if (!machine && !MACHINES.includes(current)) {
+  warnings.push("Machine not set: feature-orchestrator will refuse to run. Re-run with --machine personal (Mac) or --machine work.");
+}
+
 console.log(changes.length ? `Changed:\n  ${changes.join("\n  ")}` : "Nothing to change — already installed.");
+for (const w of warnings) console.log(`Warning: ${w}`);

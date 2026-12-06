@@ -20,6 +20,7 @@ Use when Steven says something like "plan FEA-001", "做 FEA-003 的 planning", 
    - respect the Overview's conventions
    - list concrete steps, files to create, commands to run, and how each acceptance criterion will be checked
    - list what Steven must do himself (credentials, approvals, running scripts with his own account)
+   - a **Production impact** line: `none`, or exactly what the plan would change, delete or deploy in production (live sites, production databases and data, cloud resources). Agenlytics bookkeeping (plan links, progress notes, Execution entries) is not production. phase-executor will refuse any production change not listed here.
    - anything unclear, conflicting or missing: ask Steven before finalising. Ask one question at a time; he is often on his phone.
 4. **Save the plan** once Steven approves it, as a new Claude Docs doc titled `<code> <phase name> Implementation Plan` (e.g. `FEA-001 Phase 1 Sandbox Infrastructure Implementation Plan`), written in English. Include at the top: the node code, links to the design doc and phase tab, the date, and a Readiness line: `Ready for execution` or `Draft - n open questions`.
 5. **Link it back.** Read the node again with `get_node`, then `update_node` with the full `detail_yaml` kept intact plus one entry in `links`:
@@ -47,7 +48,7 @@ When run by feature-orchestrator in a subagent ("unattended mode"), nobody can a
 - Otherwise do steps 1–2 as usual. In step 3 do not enter plan mode and do not wait for approval; write the plan directly.
 - Anything unclear, conflicting or missing becomes an open question in the plan; do not guess.
 - Step 4: save the plan straight away, `Ready for execution` when there are no open questions, otherwise `Draft - n open questions` with the questions listed in the doc. Step 5 as usual.
-- Skip steps 6 and 7. Reply with the JSON the orchestrator asked for (plan link, readiness, open questions).
+- Skip steps 6 and 7. Reply with the JSON the orchestrator asked for (plan link, readiness, open questions, and `touches_production` / `production_changes` taken from the plan's Production impact line).
 - Call `get_node` right before every `update_node`, never reuse an earlier read: the orchestrator writes progress notes on the same node between your steps.
 - When the orchestrator sends Steven's answers: work them into the plan doc, set its Readiness line to `Ready for execution`, update the `Plan:` link entry to Ready, and reply with the same JSON.
 

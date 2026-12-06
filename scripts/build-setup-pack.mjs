@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Publishes claude-setup/ on the site so any machine can install it with one line:
-//   curl -fsSL https://agenlytics.ai/setup/install.sh | sh
+//   curl -fsSL https://agenlytics.ai/setup/install.sh | sh -s -- --machine personal
 // Writes dist/client/setup/claude-setup.tgz and install.sh. Runs after `vite build`
 // (which empties dist/client). Uses the system `tar`; no dependencies.
 
@@ -28,7 +28,7 @@ command -v node >/dev/null 2>&1 || { echo "Node 18 or later is required." >&2; e
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 curl -fsSL ${origin}/setup/claude-setup.tgz | tar -xzf - -C "$tmp"
-node "$tmp/claude-setup/install.mjs"
+node "$tmp/claude-setup/install.mjs" "$@"
 `,
 );
 

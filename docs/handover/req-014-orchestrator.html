@@ -1,0 +1,160 @@
+<title>Feature Orchestrator</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: one reading column; the run flow is the only drawn figure. */
+  :root {
+    --bg: #f7f8f7;
+    --surface: #ffffff;
+    --fg: #1c2321;
+    --muted: #5b6662;
+    --line: #dde2df;
+    --accent: #2f6f62;
+    --accent-soft: #e3efeb;
+    --warn: #8a5a12;
+    --warn-soft: #f6ecd9;
+    --chip: #eceeed;
+    --sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141917; --surface: #1b2220; --fg: #e4e9e6; --muted: #9aa7a2; --line: #2c3532;
+      --accent: #7cc4b2; --accent-soft: #1f322d; --warn: #e2b866; --warn-soft: #342a17; --chip: #26302d; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #141917; --surface: #1b2220; --fg: #e4e9e6; --muted: #9aa7a2; --line: #2c3532;
+    --accent: #7cc4b2; --accent-soft: #1f322d; --warn: #e2b866; --warn-soft: #342a17; --chip: #26302d; color-scheme: dark;
+  }
+  body { background: var(--bg); color: var(--fg); font: 16px/1.6 var(--sans); }
+  main {
+    max-width: 46rem; margin: 0 auto;
+    padding-block: 2.5rem 4rem;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: grid; gap: 2.25rem;
+  }
+  header p { margin: .25rem 0 0; color: var(--muted); }
+  .eyebrow { font: 500 .75rem/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
+  h1 { font-size: 2rem; line-height: 1.2; margin: .5rem 0 0; text-wrap: balance; font-weight: 600; }
+  h2 { font-size: 1.2rem; margin: 0 0 .6rem; font-weight: 600; text-wrap: balance; }
+  section > p { margin: 0 0 .75rem; }
+  section > p:last-child { margin-bottom: 0; }
+  code, .tag { font-family: var(--mono); font-size: .88em; }
+  .tag { display: inline-block; padding: .05rem .45rem; border-radius: 4px; background: var(--chip); white-space: nowrap; }
+  pre { margin: 0 0 .75rem; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; overflow-x: auto; font: .85rem/1.5 var(--mono); }
+  ol, ul { margin: 0 0 .75rem; padding-left: 1.3rem; display: grid; gap: .35rem; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+  th, td { text-align: left; padding: .55rem .75rem .55rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: .75rem; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+  .flow { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; overflow-x: auto; }
+  .flow svg { display: block; min-width: 640px; width: 100%; height: auto; }
+  .flow text { font-family: var(--sans); fill: var(--fg); }
+  .flow .small { font-size: 11px; fill: var(--muted); }
+  .note { font-size: .9rem; color: var(--muted); }
+  footer { font-size: .85rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 1rem; }
+</style>
+
+<main>
+  <header>
+    <div class="eyebrow">REQ-014 · Handover</div>
+    <h1>Feature Orchestrator</h1>
+    <p>Send "run FEA-021 to FEA-028" from your phone. Your Mac plans, executes, checks and completes each feature in order, and only stops when it needs you.</p>
+  </header>
+
+  <section>
+    <h2>What was built</h2>
+    <ul>
+      <li><strong>feature-orchestrator</strong>, a Claude Code skill. It works through a range or a list of features in the order you gave, starting a fresh subagent for each one so features never see each other's plans or code.</li>
+      <li><strong>phase-planner</strong> gained an unattended mode. It plans without plan mode, returns any open questions, checks prerequisites first, and gives every plan a Production impact line.</li>
+      <li><strong>phase-executor</strong> refuses any production change the plan does not list, and marks a feature implemented once all its criteria pass.</li>
+      <li>A <strong>machine config</strong> on each computer (<span class="tag">personal</span> or <span class="tag">work</span>), set by the standard install.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>One feature, step by step</h2>
+    <div class="flow" role="img" aria-label="Flow for one feature: machine check, prerequisites, plan, questions, go-ahead, execute, verify">
+      <svg viewBox="0 0 680 170" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker>
+        </defs>
+        <g stroke="var(--line)" stroke-width="1.2" fill="var(--surface)">
+          <rect x="4" y="20" width="84" height="44" rx="6"/>
+          <rect x="102" y="20" width="84" height="44" rx="6"/>
+          <rect x="200" y="20" width="84" height="44" rx="6"/>
+          <rect x="298" y="20" width="84" height="44" rx="6"/>
+          <rect x="396" y="20" width="84" height="44" rx="6"/>
+          <rect x="494" y="20" width="84" height="44" rx="6"/>
+          <rect x="592" y="20" width="84" height="44" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/>
+        </g>
+        <g stroke="var(--muted)" stroke-width="1.2" marker-end="url(#a)">
+          <line x1="88" y1="42" x2="100" y2="42"/><line x1="186" y1="42" x2="198" y2="42"/>
+          <line x1="284" y1="42" x2="296" y2="42"/><line x1="382" y1="42" x2="394" y2="42"/>
+          <line x1="480" y1="42" x2="492" y2="42"/><line x1="578" y1="42" x2="590" y2="42"/>
+        </g>
+        <g font-size="12" text-anchor="middle" font-weight="500">
+          <text x="46" y="38">This</text><text x="46" y="53">machine?</text>
+          <text x="144" y="38">Prerequi-</text><text x="144" y="53">sites done?</text>
+          <text x="242" y="46">Plan</text>
+          <text x="340" y="38">Open</text><text x="340" y="53">questions?</text>
+          <text x="438" y="38">Go-ahead</text><text x="438" y="53">needed?</text>
+          <text x="536" y="38">Execute,</text><text x="536" y="53">verify</text>
+          <text x="634" y="46">Done</text>
+        </g>
+        <g stroke="var(--warn)" stroke-width="1" stroke-dasharray="3 3">
+          <line x1="46" y1="64" x2="46" y2="98"/><line x1="144" y1="64" x2="144" y2="98"/>
+          <line x1="340" y1="64" x2="340" y2="98"/><line x1="438" y1="64" x2="438" y2="98"/>
+          <line x1="536" y1="64" x2="536" y2="98"/>
+        </g>
+        <g class="small" text-anchor="middle">
+          <text x="46" y="112">no: skip,</text><text x="46" y="126">never plan</text>
+          <text x="144" y="112">no: skip,</text><text x="144" y="126">wait</text>
+          <text x="340" y="112">yes: ask you,</text><text x="340" y="126">then go on</text>
+          <text x="438" y="112">risk:high or</text><text x="438" y="126">production:</text><text x="438" y="140">ask you</text>
+          <text x="536" y="112">fails: stop</text><text x="536" y="126">the whole run</text>
+        </g>
+      </svg>
+    </div>
+    <p class="note">Every feature keeps a one-line progress note (<code>from: orchestrator</code>) that shows its current step, and an Execution entry (<code>from: execution</code>) with the result.</p>
+  </section>
+
+  <section>
+    <h2>Installing on a machine</h2>
+    <pre>curl -fsSL https://agenlytics.ai/setup/install.sh | sh -s -- --machine personal   # the Mac
+curl -fsSL https://agenlytics.ai/setup/install.sh | sh -s -- --machine work       # the work computer</pre>
+    <p>This installs the three skills and the Agenlytics and Claude Docs allow rules, and writes <code>~/.claude/agenlytics-machine.json</code>. It is safe to run again; leave out <code>--machine</code> to keep the current value. It needs Node 18 or later, and a Claude Code login with the Agenlytics and Claude Docs connectors.</p>
+  </section>
+
+  <section>
+    <h2>Starting a run from the phone</h2>
+    <ol>
+      <li>On the Mac, in <code>~/Projects</code>: <code>claude remote-control --name "Agenlytics Mac" --permission-mode auto</code></li>
+      <li>On the phone, open the Claude app, tap <strong>Code</strong> and pick <strong>Agenlytics Mac</strong> (the green dot means online), or scan the QR code shown in the terminal.</li>
+      <li>Send <code>run FEA-021 to FEA-028</code>, or a list such as <code>run FEA-021, FEA-025</code>.</li>
+      <li>Keep the Mac on with that <code>claude</code> process running. If it stops, restart it with <code>claude remote-control --continue</code>.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>What stops it</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Situation</th><th>What happens</th></tr></thead>
+        <tbody>
+          <tr><td>The project is tagged for the other machine, or has no <span class="tag">work</span>/<span class="tag">personal</span> tag</td><td>Skipped before planning; the reason is noted on the feature.</td></tr>
+          <tr><td>A prerequisite (named dependency or earlier phase) is not implemented</td><td>Skipped without planning (waiting for prerequisites). Later features that depend on it wait too.</td></tr>
+          <tr><td>The plan has open questions</td><td>It asks you in the session and continues after your answer.</td></tr>
+          <tr><td>The feature is <span class="tag">risk:high</span>, or has no risk tag</td><td>Planned, then it asks before executing. No means skipped.</td></tr>
+          <tr><td>A <span class="tag">risk:low</span> plan would change production</td><td>It stops before executing, says what would change, and asks. No means skipped.</td></tr>
+          <tr><td>Verification fails</td><td>The whole run stops there. Later features are untouched, and the summary says why.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Planning may read production to understand it. Production changes only happen in execution, only as listed in the plan, and only after your go-ahead.</p>
+  </section>
+
+  <footer>Built in FEA-032 and FEA-033 on 6 December 2026. Skills source: <code>vite-react-template/claude-setup/skills/</code>. Design: "Feature orchestrator skill" (Claude Docs).</footer>
+</main>

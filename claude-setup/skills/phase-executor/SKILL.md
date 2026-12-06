@@ -33,7 +33,7 @@ Every node keeps **one** Execution entry: a `context` item with `from: execution
 ## Execute
 
 5. **Mark in progress.** Write the Execution entry with state `in progress`, `0/<m>` (m = the number of acceptance criteria in the plan), so a run that stops early still shows on the node.
-6. Follow the plan step by step, exactly as written. Do only what the plan lists; anything the plan does not cover goes to Steven as a question, not into the work. Note the branch, commit hashes and files changed as you go.
+6. Follow the plan step by step, exactly as written. **Production:** never change, delete or deploy anything in production (live sites, production databases and data, cloud resources) unless the plan's Production impact line lists it; anything unlisted that would touch production is a block (step 7), even inside a risk:low feature. Do only what the plan lists; anything the plan does not cover goes to Steven as a question, not into the work. Note the branch, commit hashes and files changed as you go.
 7. If something blocks a step, or the plan turns out to be wrong: first write the Execution entry with state `blocked`, what was done so far and what is left; then stop and ask Steven. Ask one short question at a time; he is often on his phone.
 8. When done, check each acceptance criterion the plan names and note the evidence.
 
