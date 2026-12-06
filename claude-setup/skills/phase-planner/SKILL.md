@@ -14,6 +14,7 @@ Use when Steven says something like "plan FEA-001", "做 FEA-003 的 planning", 
    - the **Overview** tab
    - the **tab for this phase**
    Do not read other phase tabs. This keeps each phase's planning free of the other phases' context.
+   **No design doc** (small items such as a bug fix): plan from the node's own `description` and `test_scenarios`; they are the scope and the acceptance criteria.
 3. **Enter plan mode** and write an implementation plan for this phase only:
    - follow the phase tab's scope / out of scope / prerequisites / deliverables / acceptance criteria (范围 / 不在范围 / 前置条件 / 交付物 / 验收标准) exactly
    - respect the Overview's conventions
@@ -34,6 +35,21 @@ Use when Steven says something like "plan FEA-001", "做 FEA-003 的 planning", 
      - No, or anything other than a clear yes: stop, as before.
    - `Draft - n open questions`: do not offer execution. List the open questions, numbered, and stop.
    Approving the plan in plan mode is not a yes to execution; always ask this question separately.
+
+## Unattended mode
+
+When run by feature-orchestrator in a subagent ("unattended mode"), nobody can approve a plan or answer in chat, so:
+
+- **Prerequisites before planning.** After steps 1–2, check what this feature builds on:
+  - features or requirements named as dependencies in the node's description, the phase tab (prerequisites / "Depends on") or the Overview's "Depends on" list;
+  - earlier phases of the same requirement (sibling features titled "Phase N" with a lower N).
+  A feature counts as done when its status is `implemented`; a requirement when all its features are. If any is not done, do not plan: reply with `readiness: "Waiting"` and `blocked_by` listing each code and why (e.g. "FEA-031 active"). Planning on top of something not yet built gives a wrong plan.
+- Otherwise do steps 1–2 as usual. In step 3 do not enter plan mode and do not wait for approval; write the plan directly.
+- Anything unclear, conflicting or missing becomes an open question in the plan; do not guess.
+- Step 4: save the plan straight away, `Ready for execution` when there are no open questions, otherwise `Draft - n open questions` with the questions listed in the doc. Step 5 as usual.
+- Skip steps 6 and 7. Reply with the JSON the orchestrator asked for (plan link, readiness, open questions).
+- Call `get_node` right before every `update_node`, never reuse an earlier read: the orchestrator writes progress notes on the same node between your steps.
+- When the orchestrator sends Steven's answers: work them into the plan doc, set its Readiness line to `Ready for execution`, update the `Plan:` link entry to Ready, and reply with the same JSON.
 
 ## Rules
 
