@@ -3,15 +3,14 @@
 // the same tools as MCP (tools.ts). The tool loop runs here; the client sends the
 // visible conversation as plain text each turn (no chat history is stored).
 //
-// Confirmation (overview §6): deletes, merges and moving many nodes are never
-// run inside the loop. They are returned to the page as a `confirm` event and
-// run only when Steven presses Confirm (POST /chat/confirm).
+// No confirmation step (FEA-030): every tool, deletes and merges included, runs
+// inside the loop. Deletes are soft and undone with the restore_* tools.
 
 import Anthropic from "@anthropic-ai/sdk";
 import type { Hono } from "hono";
 import { z } from "zod";
 import manual from "./instructions.md?raw";
-import { PA_TOOLS, TOOLS_BY_NAME, ToolError, executeTool } from "./tools";
+import { PA_TOOLS, ToolError, executeTool } from "./tools";
 import { WriteError } from "./writes";
 import type { PaEnv } from "./web";
 
@@ -20,7 +19,6 @@ export const RESTRUCTURE_MODEL = "claude-opus-5-5";
 /** Non-admin monthly cap, in micro-USD (US$5). */
 export const MONTHLY_CAP_MICRO_USD = 5_000_000;
 const MAX_ITERATIONS = 10;
-const MAX_MOVES_WITHOUT_CONFIRM = 2;
 const MAX_MESSAGES = 40;
 const MAX_MESSAGE_CHARS = 20_000;
 
@@ -38,8 +36,7 @@ Website specifics:
 - You already have the manual — do not call get_instructions. Call get_context only when you need the overall state.
 - Reply briefly in the language Steven writes in (Simplified Chinese if he writes Chinese); everything you store is in English.
 - Refer to items by code (REQ-004) so the page can link them. Never show raw YAML; describe fields in words.
-- Deletes, merges and moving more than ${MAX_MOVES_WITHOUT_CONFIRM} items are confirmed by Steven on the page: call the tool (all moves of one restructure in a single turn), and the page will show him a Confirm button. When a tool result says it awaits confirmation, explain in one or two sentences what will happen and stop — do not call it again.
-- Everything else (create / update / a single move) you write directly, then say what you did.
+- Write directly, deletes, merges and moves included, then say what you did. After a delete, say how to undo it (restore_node / restore_action / restore_draft / restore_contact); a merge cannot be undone automatically, so say exactly what changed.
 
 `;
 
@@ -74,15 +71,9 @@ export interface ChatTurn {
   content: string;
 }
 
-export interface PendingCall {
-  name: string;
-  input: Record<string, unknown>;
-}
-
 export type ChatEvent =
   | { type: "text"; text: string }
   | { type: "tool"; name: string; ok: boolean; summary: string }
-  | { type: "confirm"; calls: PendingCall[] }
   | { type: "error"; error: string }
   | { type: "done" };
 
@@ -155,16 +146,6 @@ function summarise(name: string, value: unknown): string {
   return name.replace(/_/g, " ");
 }
 
-function gatedCalls(blocks: Anthropic.ToolUseBlock[]): Set<string> {
-  const gated = new Set<string>();
-  const moves = blocks.filter((b) => b.name === "move_node");
-  for (const b of blocks) {
-    if (TOOLS_BY_NAME.get(b.name)?.confirm) gated.add(b.id);
-  }
-  if (moves.length > MAX_MOVES_WITHOUT_CONFIRM) moves.forEach((b) => gated.add(b.id));
-  return gated;
-}
-
 export async function runChat(opts: {
   db: D1Database;
   userId: string;
@@ -185,7 +166,6 @@ export async function runChat(opts: {
         (opts.writingStyle ? `\nSteven's writing style for drafts: ${opts.writingStyle}` : ""),
     },
   ];
-  const pending: PendingCall[] = [];
 
   for (let i = 0; i < MAX_ITERATIONS; i++) {
     const stream = client.messages.stream({
@@ -208,18 +188,8 @@ export async function runChat(opts: {
     if (message.stop_reason !== "tool_use" || !toolUses.length) break;
 
     messages.push({ role: "assistant", content: message.content });
-    const gated = gatedCalls(toolUses);
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const block of toolUses) {
-      if (gated.has(block.id)) {
-        pending.push({ name: block.name, input: block.input as Record<string, unknown> });
-        results.push({
-          type: "tool_result",
-          tool_use_id: block.id,
-          content: "Not run yet: awaits Steven's confirmation on the page. Explain what will happen; do not call it again.",
-        });
-        continue;
-      }
       try {
         const value = await executeTool(db, userId, block.name, block.input);
         await emit({ type: "tool", name: block.name, ok: true, summary: summarise(block.name, value) });
@@ -234,28 +204,7 @@ export async function runChat(opts: {
     messages.push({ role: "user", content: results });
   }
 
-  if (pending.length) await emit({ type: "confirm", calls: pending });
   await emit({ type: "done" });
-}
-
-/** Runs calls Steven confirmed. Only confirm-gated tools and moves are accepted. */
-export async function runConfirmed(db: D1Database, userId: string, calls: PendingCall[]) {
-  const results: { name: string; ok: boolean; summary: string }[] = [];
-  for (const call of calls) {
-    const tool = TOOLS_BY_NAME.get(call.name);
-    if (!tool || !(tool.confirm || tool.name === "move_node")) {
-      results.push({ name: call.name, ok: false, summary: "Not a confirmable tool" });
-      continue;
-    }
-    try {
-      const value = await executeTool(db, userId, call.name, call.input);
-      results.push({ name: call.name, ok: true, summary: summarise(call.name, value) });
-    } catch (err) {
-      if (!(err instanceof WriteError) && !(err instanceof ToolError)) throw err;
-      results.push({ name: call.name, ok: false, summary: err.message });
-    }
-  }
-  return { results };
 }
 
 /* ── Routes ────────────────────────────────────────────────── */
@@ -336,17 +285,5 @@ export function registerChatRoutes(web: Hono<PaEnv>) {
     return new Response(readable, {
       headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" },
     });
-  });
-
-  web.post("/chat/confirm", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { calls?: unknown };
-    if (!Array.isArray(body.calls) || !body.calls.length || body.calls.length > 50) {
-      return c.json({ error: "Validation failed", errors: [{ field: "calls", reason: "1–50 calls" }] }, 400);
-    }
-    const calls = body.calls.map((call) => ({
-      name: String((call as PendingCall)?.name ?? ""),
-      input: ((call as PendingCall)?.input ?? {}) as Record<string, unknown>,
-    }));
-    return c.json(await runConfirmed(c.env.PA_DB, c.get("userId"), calls));
   });
 }

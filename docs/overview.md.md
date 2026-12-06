@@ -110,7 +110,7 @@ test\_scenarios is a list of {given, when, then}. Unknown fields are rejected. V
 5. Existing related content: add if no conflict; overwrite with the latest if it conflicts.
 6. Needs an email reply → action with agent = email-drafter. Key points discussed with a person (e.g. an account mapping discussion) → a one- or two-sentence update to that contact's card, used only as a reference of past exchanges. Cards come only from chat and PA Gmail input, never from drafts or sent mail.
 
-Confirmation: in interactive chat, deletes and restructures (merge, split, delete project) are confirmed first; everything else writes directly. Sub agents never ask.
+Confirmation: none. Everything writes directly, deletes, merges and restructures included (changed by FEA-030, Dec 2026). Deletes are soft and undone with restore_*; merges cannot be undone automatically. Sub agents never ask.
 
 ## 7. Initial projects
 

@@ -1,17 +1,13 @@
 // The chat assistant. Streams the reply (SSE from POST /api/pa/chat), shows
-// each tool it ran as a small line, and asks for confirmation before deletes,
-// merges and bulk moves. The conversation lives only in this browser tab.
+// each tool it ran as a small line. Nothing waits for confirmation: deletes,
+// merges and moves run directly (FEA-030). The conversation lives only in this
+// browser tab.
 
 import { useEffect, useRef, useState } from "react";
-import { ApiError, errorText, headers, loginUrl, notifyChanged, pa } from "../lib/api";
+import { ApiError, errorText, headers, loginUrl, notifyChanged } from "../lib/api";
 import { Button, Textarea } from "../ui";
 import { cn } from "../lib/utils";
 import { Linkify } from "./common";
-
-interface PendingCall {
-  name: string;
-  input: Record<string, unknown>;
-}
 
 interface ToolLine {
   name: string;
@@ -23,14 +19,12 @@ interface UiMessage {
   role: "user" | "assistant";
   text: string;
   tools?: ToolLine[];
-  confirm?: { calls: PendingCall[]; state: "pending" | "running" | "done" | "cancelled"; result?: string };
   error?: string;
 }
 
 type ChatEvent =
   | { type: "text"; text: string }
   | { type: "tool"; name: string; ok: boolean; summary: string }
-  | { type: "confirm"; calls: PendingCall[] }
   | { type: "error"; error: string }
   | { type: "done" };
 
@@ -44,37 +38,9 @@ function load(): UiMessage[] {
   }
 }
 
-const ref = (v: unknown) => String(v ?? "");
-
-/** Plain-English description of a call waiting for confirmation. */
-function describe(call: PendingCall): string {
-  const i = call.input;
-  switch (call.name) {
-    case "merge_nodes":
-      return `Merge ${(i.source_ids as unknown[] | undefined)?.map(ref).join(", ")} into ${ref(i.target_id)}`;
-    case "move_node":
-      return `Move ${ref(i.id)} under ${ref(i.new_parent_id)}`;
-    case "delete_node":
-      return `Delete ${ref(i.id)} and everything under it`;
-    case "delete_action":
-      return `Delete action ${ref(i.id)}`;
-    case "delete_contact":
-      return `Delete contact #${ref(i.id)}`;
-    case "delete_draft":
-      return `Discard draft #${ref(i.id)}`;
-    default:
-      return call.name.replace(/_/g, " ");
-  }
-}
-
-/** What the server sees: the visible text turns (plus confirmation outcomes). */
+/** What the server sees: the visible text turns. */
 function toTurns(messages: UiMessage[]) {
-  return messages
-    .map((m) => ({
-      role: m.role,
-      content: [m.text, m.confirm?.result].filter(Boolean).join("\n\n").trim(),
-    }))
-    .filter((m) => m.content);
+  return messages.map((m) => ({ role: m.role, content: m.text.trim() })).filter((m) => m.content);
 }
 
 export function ChatPanel({ readOnly }: { readOnly: boolean }) {
@@ -134,8 +100,7 @@ export function ChatPanel({ readOnly }: { readOnly: boolean }) {
           else if (event.type === "tool") {
             wrote ||= event.ok;
             patchLast((m) => ({ ...m, tools: [...(m.tools ?? []), event] }));
-          } else if (event.type === "confirm") patchLast((m) => ({ ...m, confirm: { calls: event.calls, state: "pending" } }));
-          else if (event.type === "error") patchLast((m) => ({ ...m, error: event.error }));
+          } else if (event.type === "error") patchLast((m) => ({ ...m, error: event.error }));
         }
       }
     } catch (err) {
@@ -143,25 +108,6 @@ export function ChatPanel({ readOnly }: { readOnly: boolean }) {
     } finally {
       setBusy(false);
       if (wrote) notifyChanged();
-    }
-  };
-
-  const confirm = async (index: number, ok: boolean) => {
-    const msg = messages[index];
-    if (!msg.confirm) return;
-    const set = (c: UiMessage["confirm"]) => setMessages((ms) => ms.map((m, i) => (i === index ? { ...m, confirm: c } : m)));
-    if (!ok) return set({ ...msg.confirm, state: "cancelled", result: "Steven cancelled this change; nothing was written." });
-    set({ ...msg.confirm, state: "running" });
-    try {
-      const res = await pa<{ results: ToolLine[] }>("POST", "/chat/confirm", { calls: msg.confirm.calls });
-      const failed = res.results.filter((r) => !r.ok);
-      const result = failed.length
-        ? `Confirmed. ${res.results.length - failed.length} done; failed: ${failed.map((f) => f.summary).join("; ")}`
-        : `Confirmed and done: ${msg.confirm.calls.map(describe).join("; ")}.`;
-      set({ ...msg.confirm, state: "done", result });
-    } catch (err) {
-      set({ ...msg.confirm, state: "pending", result: undefined });
-      setMessages((ms) => ms.map((m, i) => (i === index ? { ...m, error: errorText(err) } : m)));
     }
   };
 
@@ -201,30 +147,6 @@ export function ChatPanel({ readOnly }: { readOnly: boolean }) {
               ) : busy && i === messages.length - 1 ? (
                 <span className="text-muted-foreground">Thinking…</span>
               ) : null}
-              {m.confirm && (
-                <div className="mt-3 rounded-pa border border-border bg-card p-3">
-                  <div className="text-xs font-medium text-muted-foreground">Needs your confirmation</div>
-                  <ul className="mt-1.5 space-y-1">
-                    {m.confirm.calls.map((c, j) => (
-                      <li key={j}>
-                        <Linkify text={describe(c)} />
-                      </li>
-                    ))}
-                  </ul>
-                  {m.confirm.state === "pending" || m.confirm.state === "running" ? (
-                    <div className="mt-3 flex gap-2">
-                      <Button size="sm" variant="primary" disabled={m.confirm.state === "running" || readOnly} onClick={() => confirm(i, true)}>
-                        Confirm
-                      </Button>
-                      <Button size="sm" variant="ghost" disabled={m.confirm.state === "running"} onClick={() => confirm(i, false)}>
-                        Cancel
-                      </Button>
-                    </div>
-                  ) : (
-                    <p className="mt-2 text-xs text-muted-foreground">{m.confirm.result}</p>
-                  )}
-                </div>
-              )}
               {m.error && <p className="mt-2 text-xs text-warn">{m.error}</p>}
             </div>
           ),

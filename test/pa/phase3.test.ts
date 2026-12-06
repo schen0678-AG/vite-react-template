@@ -10,7 +10,6 @@ import {
   overCap,
   pickModel,
   runChat,
-  runConfirmed,
   type ChatClient,
   type ChatEvent,
 } from "../../src/worker/pa/chat";
@@ -324,42 +323,46 @@ describe("Scenario: chat moves a feature", () => {
   });
 });
 
-describe("Scenario: chat merge waits for confirmation", () => {
-  it("writes nothing until confirmed, then merges", async () => {
-    const a = (await steven.json<{ node: { code: string } }>("POST", "/nodes", { type: "requirement", parent_id: "PRJ-004", title: "Report A" })).node.code;
-    const b = (await steven.json<{ node: { code: string } }>("POST", "/nodes", { type: "requirement", parent_id: "PRJ-004", title: "Report B" })).node.code;
+describe("Scenario: chat deletes, merges and bulk moves run directly (FEA-030)", () => {
+  const newNode = async (body: Record<string, unknown>) =>
+    (await steven.json<{ node: { code: string } }>("POST", "/nodes", body)).node.code;
+
+  it("merges inside the loop with no confirm event", async () => {
+    const a = await newNode({ type: "requirement", parent_id: "PRJ-004", title: "Report A" });
+    const b = await newNode({ type: "requirement", parent_id: "PRJ-004", title: "Report B" });
     const merge = { source_ids: [b], target_id: a, summary: "Both reports in one.", detail_yaml: "" };
 
-    const fake = scripted([[toolUse("t1", "merge_nodes", merge)], [{ type: "text", text: "Confirm to merge.", citations: null } as Block]]);
+    const fake = scripted([[toolUse("t1", "merge_nodes", merge)], []]);
     const events = await chat(fake, `merge ${a} and ${b}`);
-    const confirm = events.find((e) => e.type === "confirm");
-    expect(confirm).toEqual({ type: "confirm", calls: [{ name: "merge_nodes", input: merge }] });
-    expect(events.at(-1)).toEqual({ type: "done" });
-    await steven.json("GET", `/nodes/${b}`); // still there
-
-    const res = await steven.json<{ results: { ok: boolean }[] }>("POST", "/chat/confirm", { calls: [{ name: "merge_nodes", input: merge }] });
-    expect(res.results[0].ok).toBe(true);
+    expect(events.find((e) => e.type === "tool")).toMatchObject({ name: "merge_nodes", ok: true });
+    expect(events.some((e) => e.type === "confirm")).toBe(false);
     await steven.json("GET", `/nodes/${b}`, undefined, 404);
   });
 
-  it("confirm refuses ordinary tools", async () => {
-    const res = await runConfirmed(env.PA_DB, "steven", [{ name: "create_node", input: { type: "project", title: "X" } }]);
-    expect(res.results[0]).toMatchObject({ ok: false });
+  it("deletes inside the loop, and restore brings the node back", async () => {
+    const req = await newNode({ type: "requirement", parent_id: "PRJ-004", title: "Throwaway" });
+
+    const del = scripted([[toolUse("d1", "delete_node", { id: req })], []]);
+    const events = await chat(del, `delete ${req}`);
+    expect(events.find((e) => e.type === "tool")).toMatchObject({ name: "delete_node", ok: true });
+    expect(events.some((e) => e.type === "confirm")).toBe(false);
+    await steven.json("GET", `/nodes/${req}`, undefined, 404);
+
+    const restore = scripted([[toolUse("r1", "restore_node", { id: req })], []]);
+    await chat(restore, `restore ${req}`);
+    await steven.json("GET", `/nodes/${req}`);
   });
 
-  it("more than two moves in one turn need confirmation", async () => {
-    const fake = scripted([
-      [
-        toolUse("m1", "move_node", { id: "FEA-001", new_parent_id: "REQ-001" }),
-        toolUse("m2", "move_node", { id: "FEA-002", new_parent_id: "REQ-001" }),
-        toolUse("m3", "move_node", { id: "FEA-003", new_parent_id: "REQ-001" }),
-      ],
-      [],
-    ]);
+  it("runs three moves in one turn directly", async () => {
+    const from = await newNode({ type: "requirement", parent_id: "PRJ-003", title: "Moves from" });
+    const to = await newNode({ type: "requirement", parent_id: "PRJ-003", title: "Moves to" });
+    const feas = [await newNode({ type: "feature", parent_id: from, title: "F1" }), await newNode({ type: "feature", parent_id: from, title: "F2" }), await newNode({ type: "feature", parent_id: from, title: "F3" })];
+
+    const fake = scripted([feas.map((id, i) => toolUse(`m${i}`, "move_node", { id, new_parent_id: to })), []]);
     const events = await chat(fake, "move these three features");
-    const confirm = events.find((e) => e.type === "confirm") as { calls: unknown[] } | undefined;
-    expect(confirm?.calls).toHaveLength(3);
-    expect(events.some((e) => e.type === "tool")).toBe(false);
+    expect(events.filter((e) => e.type === "tool" && e.ok)).toHaveLength(3);
+    expect(events.some((e) => e.type === "confirm")).toBe(false);
+    for (const f of feas) expect(await nodeParent(f)).toEqual({ parent: to });
   });
 });
 

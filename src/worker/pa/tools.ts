@@ -20,6 +20,7 @@ import {
   mergeNodes,
   moveNode,
   restoreAction,
+  restoreContact,
   restoreDraft,
   restoreNode,
   saveDraft,
@@ -44,8 +45,6 @@ export interface PaTool {
   description: string;
   shape?: z.ZodRawShape;
   annotations: ToolAnnotations;
-  /** Needs Steven's confirmation before it runs (deletes and restructures, overview §6). */
-  confirm?: boolean;
   /** Result is plain text, not JSON. */
   text?: boolean;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -217,11 +216,9 @@ export const PA_TOOLS: PaTool[] = [
     name: "delete_node",
     title: "Delete a node (soft)",
     description:
-      "Soft-deletes a node and everything under it. Codes stay retired; restore_node undoes it. " +
-      "Confirm with Steven first.",
+      "Soft-deletes a node and everything under it. Codes stay retired; restore_node undoes it.",
     shape: { id: idOrCode("Node") },
     annotations: DESTRUCTIVE,
-    confirm: true,
     run: (db, userId, { id }) => deleteNode(db, userId, id),
   },
   {
@@ -238,7 +235,7 @@ export const PA_TOOLS: PaTool[] = [
     description:
       "Merges source nodes into the target (same type): writes the merged summary and detail_yaml to " +
       "the target, moves the sources' children, actions and attachments to it, and soft-deletes the " +
-      "sources. Confirm with Steven first.",
+      "sources. Runs directly and cannot be undone automatically (no history).",
     shape: {
       source_ids: z.array(idOrCode("Source")).min(1),
       target_id: idOrCode("Target (kept)"),
@@ -247,7 +244,6 @@ export const PA_TOOLS: PaTool[] = [
       detail_yaml: yamlField("target's type"),
     },
     annotations: DESTRUCTIVE,
-    confirm: true,
     run: (db, userId, args) => mergeNodes(db, userId, args),
   },
   {
@@ -274,10 +270,9 @@ export const PA_TOOLS: PaTool[] = [
   {
     name: "delete_action",
     title: "Delete an action (soft)",
-    description: "Soft-deletes an action; restore_action undoes it. Confirm with Steven first.",
+    description: "Soft-deletes an action; restore_action undoes it.",
     shape: { id: idOrCode("Action") },
     annotations: DESTRUCTIVE,
-    confirm: true,
     run: (db, userId, { id }) => deleteAction(db, userId, id),
   },
   {
@@ -320,11 +315,18 @@ export const PA_TOOLS: PaTool[] = [
   {
     name: "delete_contact",
     title: "Delete a contact (soft)",
-    description: "Soft-deletes a contact. Confirm with Steven first.",
+    description: "Soft-deletes a contact; restore_contact undoes it.",
     shape: { id: z.number().int() },
     annotations: DESTRUCTIVE,
-    confirm: true,
     run: (db, userId, { id }) => deleteContact(db, userId, id),
+  },
+  {
+    name: "restore_contact",
+    title: "Restore a deleted contact",
+    description: "Undoes delete_contact. Refused if a live contact already has the same email.",
+    shape: { id: z.number().int().describe("Deleted contact id") },
+    annotations: WRITE,
+    run: (db, userId, { id }) => restoreContact(db, userId, id),
   },
 
   {
@@ -400,10 +402,9 @@ export const PA_TOOLS: PaTool[] = [
   {
     name: "delete_draft",
     title: "Discard a draft (soft)",
-    description: "Discards a draft from the Outbox; restore_draft undoes it. Confirm with Steven first.",
+    description: "Discards a draft from the Outbox; restore_draft undoes it.",
     shape: { id: draftId },
     annotations: DESTRUCTIVE,
-    confirm: true,
     run: (db, userId, { id }) => deleteDraft(db, userId, id),
   },
   {

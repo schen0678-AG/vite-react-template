@@ -355,4 +355,17 @@ describe("Contacts", () => {
     await steven.json("delete_contact", { id: created.contact.id });
     expect((await steven.json<{ contacts: unknown[] }>("get_contacts")).contacts).toEqual([]);
   });
+
+  it("restore_contact undoes a delete, unless a live contact has the same email", async () => {
+    const { contact } = await steven.json<{ contact: { id: number } }>("upsert_contact", { name: "Ben Hall", email: "ben@example.com" });
+    await steven.json("delete_contact", { id: contact.id });
+    const restored = await steven.json<{ contact: { id: number; name: string } }>("restore_contact", { id: contact.id });
+    expect(restored.contact).toMatchObject({ id: contact.id, name: "Ben Hall" });
+    expect((await steven.json<{ contacts: { name: string }[] }>("get_contacts", { query: "ben@" })).contacts.map((c) => c.name)).toEqual(["Ben Hall"]);
+    expect((await bob.error("restore_contact", { id: contact.id })).error).toMatch(/Not found/);
+
+    await steven.json("delete_contact", { id: contact.id });
+    await steven.json("upsert_contact", { name: "Ben Hall (new)", email: "BEN@example.com" });
+    expect((await steven.error("restore_contact", { id: contact.id })).error).toMatch(/already has ben@example.com/);
+  });
 });

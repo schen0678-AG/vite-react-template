@@ -1,0 +1,38 @@
+---
+name: phase-planner
+description: Plan one phase of a multi-phase project: read its Agenlytics feature and the linked design doc (Overview + that phase only), make the plan, save it and link it back.
+---
+
+# Phase Planner
+
+Use when Steven says something like "plan FEA-001", "做 FEA-003 的 planning", "plan Phase 2" or just gives a feature / requirement code (FEA-xxx, REQ-xxx). One run = one phase. Never plan more than the phase asked for.
+
+## Steps
+
+1. **Read the node.** Call the Agenlytics `get_node` tool with the code Steven gave. If he named a phase but no code, use Agenlytics `search` to find the matching feature or requirement and confirm the code with him in one line.
+2. **Find the design doc.** The node's `detail_yaml` description holds the design doc link and the direct link to this phase's tab. Open it with the Claude Docs tools (load the docs skill or the Docs guide first). Read only:
+   - the **Overview** tab
+   - the **tab for this phase**
+   Do not read other phase tabs. This keeps each phase's planning free of the other phases' context.
+3. **Enter plan mode** and write an implementation plan for this phase only:
+   - follow the phase tab's scope / out of scope / prerequisites / deliverables / acceptance criteria (范围 / 不在范围 / 前置条件 / 交付物 / 验收标准) exactly
+   - respect the Overview's conventions
+   - list concrete steps, files to create, commands to run, and how each acceptance criterion will be checked
+   - list what Steven must do himself (credentials, approvals, running scripts with his own account)
+   - anything unclear, conflicting or missing: ask Steven before finalising. Ask one question at a time; he is often on his phone.
+4. **Save the plan** once Steven approves it, as a new Claude Docs doc titled `<code> <phase name> Implementation Plan` (e.g. `FEA-001 Phase 1 Sandbox Infrastructure Implementation Plan`), written in English. Include at the top: the node code, links to the design doc and phase tab, the date, and a Readiness line: `Ready for execution` or `Draft - n open questions`.
+5. **Link it back.** Read the node again with `get_node`, then `update_node` with the full `detail_yaml` kept intact plus one entry in `links`:
+   ```yaml
+   links:
+     - "Plan: <plan doc link> (phase-planner, <date>, Ready|Draft)"
+   ```
+   Replace an older `Plan:` entry for the same node instead of adding a second one. Do not change status unless Steven asks.
+6. **Report** in one or two lines: the plan's title, the link, and what Steven needs to do next.
+
+## Rules
+
+- Planning only: write no code, deploy nothing, change no cloud resources.
+- One phase per run. If the plan seems to need work from another phase, note it as a dependency question; do not plan it.
+- The phase tab's acceptance criteria are the definition of done; every plan step should trace to one of them.
+- **Language:** every formal document is in English only: the plan doc, the plan file, and anything the plan says to produce (design docs, code, comments, diagrams, HTML, README, commit messages). This holds even when the source design doc or Steven's messages are in Chinese. Use another language only where a deliverable explicitly requires it, and state that requirement in the plan.
+- Chat replies to Steven may be in Chinese, briefly.

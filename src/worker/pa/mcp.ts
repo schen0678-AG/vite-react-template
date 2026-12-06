@@ -12,8 +12,8 @@ export const SERVER_INSTRUCTIONS =
   "Agentlytics is Steven's personal assistant (projects → requirements → features, plus actions). " +
   "At the start of every conversation, call get_instructions and then get_context, and report the " +
   "current state to Steven in two or three sentences. Read summaries first; call get_node only when " +
-  "you need one item's full detail. Write directly (create / update / move); confirm with Steven " +
-  "first only before deletes and restructures (delete_*, merge_nodes, moving many nodes). " +
+  "you need one item's full detail. Write directly, including deletes, merges and moves; deletes " +
+  "are soft and undone with restore_*. " +
   "Agentlytics never sends email and connects to no company system. \"Draft an email\" → resolve " +
   "recipients with get_contacts → save_draft (English; no prices, contract terms, figures or personal " +
   "data) → show Steven the returned mailto link as a clickable link. When Steven says he sent it → " +

@@ -101,14 +101,14 @@ To revoke a connection, delete the user row or let the refresh token lapse; gran
 - **REST** (`/api/pa/*`): thin wrappers over the same tools as MCP (`executeTool` parses with the same zod shapes), so validation is identical. Errors: 400 `{error, errors[{field, reason}]}`, 404 Not found.
 - **Admin view-as**: header `X-PA-View-As: <userId>` (set from Settings → Users). GET only; any write or chat returns 403. Users are told on onboarding and in Settings.
 - **Onboarding**: a user with `onboarded_at` null picks a template (Work / Startup / Personal / Blank) → empty projects. Users created before 0004 are marked onboarded.
-- **Chat**: `POST /api/pa/chat` (SSE). Model `claude-sonnet-5-5`; `claude-opus-5-5` when the message is a restructure (merge / split / move / reorganise, or the Chinese equivalents). The tool loop runs in the Worker. `delete_*`, `merge_nodes` and more than 2 moves in one turn are **not run**; the page shows Confirm, which calls `POST /api/pa/chat/confirm`. Key: `ANTHROPIC_API_KEY` secret. Cost is recorded per user per month in `chat_usage` (micro-USD); non-admins stop at **US$5/month** (`MONTHLY_CAP_MICRO_USD` in `chat.ts`), admin unlimited. `GET /api/pa/chat/usage` shows the month so far.
+- **Chat**: `POST /api/pa/chat` (SSE). Model `claude-sonnet-5-5`; `claude-opus-5-5` when the message is a restructure (merge / split / move / reorganise, or the Chinese equivalents). The tool loop runs in the Worker. Every tool runs directly, deletes, merges and moves included; there is no Confirm step (FEA-030). Deletes are undone with the restore_* tools. Key: `ANTHROPIC_API_KEY` secret. Cost is recorded per user per month in `chat_usage` (micro-USD); non-admins stop at **US$5/month** (`MONTHLY_CAP_MICRO_USD` in `chat.ts`), admin unlimited. `GET /api/pa/chat/usage` shows the month so far.
 
 ### Phase 3 go-live (manual, Steven)
 
 1. Google console → the OAuth client → Authorized redirect URIs: add `https://agenlytics.ai/pa/login/callback` and `http://localhost:5173/pa/login/callback`.
 2. `npm run pa:migrate:remote` (applies 0004).
 3. `npm run build && npm run deploy` (`/pa/*` is in `run_worker_first`). `ANTHROPIC_API_KEY` is already a prod secret.
-4. Done-when: on desktop and phone — search finds an item, edit it inline, ask the chat to move a feature and to merge two requirements (Confirm card), open an Outbox draft in the email app.
+4. Done-when: on desktop and phone — search finds an item, edit it inline, ask the chat to move a feature and to merge two requirements (runs directly, no Confirm card), open an Outbox draft in the email app.
 
 ## Agent platform + pa-inbox (phase 4)
 

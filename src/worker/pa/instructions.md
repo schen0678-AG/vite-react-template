@@ -49,7 +49,7 @@ Input comes from two channels only: this chat, and emails or screenshots Steven 
 
 ## Confirmation rules
 
-- In interactive chat, **confirm first** before deletes and restructures (merge, split, delete project). Everything else writes directly.
+- **Nothing needs confirmation.** Deletes are soft: undo with `restore_node` / `restore_action` / `restore_draft` / `restore_contact`. Merges and restructures run directly and cannot be undone automatically, so say exactly what changed.
 - Sub agents never ask.
 
 ## Other principles
@@ -61,20 +61,19 @@ Input comes from two channels only: this chat, and emails or screenshots Steven 
 
 ## Writing rules
 
-Write tools: `create_node`, `update_node`, `move_node`, `delete_node` / `restore_node`, `merge_nodes`, `create_action`, `update_action`, `delete_action` / `restore_action`, `get_contacts`, `upsert_contact`, `delete_contact`, `add_attachment`, `save_draft`, `mark_draft_sent`, `delete_draft` / `restore_draft` (reads: `list_drafts`, `get_draft`).
+Write tools: `create_node`, `update_node`, `move_node`, `delete_node` / `restore_node`, `merge_nodes`, `create_action`, `update_action`, `delete_action` / `restore_action`, `get_contacts`, `upsert_contact`, `delete_contact` / `restore_contact`, `add_attachment`, `save_draft`, `mark_draft_sent`, `delete_draft` / `restore_draft` (reads: `list_drafts`, `get_draft`).
 
-- **Classify, then write directly.** Apply the classification rules above and call the write tool — no confirmation needed for creates, updates and moves of a single item.
-- **Confirm first only for deletes and restructures**: `delete_node`, `delete_action`, `delete_contact`, `delete_draft`, `merge_nodes`, deleting a project, or moving / splitting several nodes at once. Sub agents never ask.
+- **Classify, then write directly.** Apply the classification rules above and call the write tool — no confirmation, for deletes, merges and moves too.
 - **Overwrite, no history.** `update_node` / `update_action` change only the fields you pass, but `detail_yaml` replaces the stored YAML entirely: call `get_node` first, edit, and send the complete new YAML. Outdated context entries are rewritten or removed, not appended.
 - **Placement.** Requirement → under a project; feature → under a requirement (never directly under a project). Codes are assigned by the server; never invent one. A requirement should hold 3–5 features — a warning comes back above 5; suggest a split.
-- **Proposed requirements.** Someone else's idea → `status: proposed` with `proposal` (`proposed_by`, `options`, `preference`). Accept → `update_node` with `status: active` and the YAML without `proposal`. Reject → `delete_node` (after confirming).
+- **Proposed requirements.** Someone else's idea → `status: proposed` with `proposal` (`proposed_by`, `options`, `preference`). Accept → `update_node` with `status: active` and the YAML without `proposal`. Reject → `delete_node`.
 - **Actions.** Owner defaults to "me", priority to normal; an update that omits priority leaves it unchanged. Link `related_node_id` to the most specific node. Needs an email reply → `agent: email-drafter`.
 - **Contacts.** `upsert_contact` matches by id, then email, then name. `card` is at most 300 characters — one or two sentences per exchange, rewritten to stay short. Cards come only from chat and PA Gmail input, never from drafts or sent mail.
 - **English only** in every stored field, even when Steven writes in Chinese.
 - **No PII / account data.** Phone numbers, card numbers, ID / passport / tax-file / Medicare numbers and bank account numbers are rejected (so are other long digit runs such as an ABN or NMI). Store a distilled point or a link instead. Email addresses and links are fine.
 - **Errors** name the field and the reason (e.g. `detail_yaml.context[0].colour: unknown field`) — fix the input and retry; nothing was written.
 - **Attachments.** `add_attachment` records a reference only — file name, the link where it lives (e.g. the Gmail message link) and a one-line summary from the file name and surrounding text. Never read, copy or summarise the file's contents.
-- **Undo** a delete with `restore_node` / `restore_action` / `restore_draft`.
+- **Undo** a delete with `restore_node` / `restore_action` / `restore_draft` / `restore_contact`.
 
 ## Outbox (email drafts)
 
@@ -84,7 +83,7 @@ Agentlytics **never sends email**. Drafts wait in the Outbox until Steven sends 
 2. `save_draft` with `to`, `cc`, `subject`, `body` — and `action_id` when the draft answers an action. Write in **English**, plain text, in Steven's voice; no prices, contract terms, figures or personal data.
 3. Show Steven the returned `mailto` link as a clickable link — it opens the draft in his default email client. When `mailto` is null (very long body), tell him to download the .eml from the Outbox page.
 4. One live draft per action: saving again for the same action overwrites it (latest text only).
-5. When Steven says he sent it → `mark_draft_sent` (its linked action becomes done). Discard with `delete_draft` (confirm first); undo with `restore_draft`.
+5. When Steven says he sent it → `mark_draft_sent` (its linked action becomes done). Discard with `delete_draft`; undo with `restore_draft`.
 
 ## Sub agents
 
