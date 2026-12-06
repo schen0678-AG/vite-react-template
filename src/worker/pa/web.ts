@@ -21,6 +21,8 @@ import {
   sameSkills,
 } from "./agents";
 import { SkillError, allowResubmit, approveProposal, listSkills, rejectProposal, removeSkill } from "./skills";
+import { deleteSheet, editSheet, getSheet, listSheets } from "./sheets";
+import { saveDraft } from "./writes";
 
 export type PaVars = {
   /** Whose data this request reads / writes (the viewed user when an admin views as). */
@@ -491,6 +493,39 @@ export function buildPaWeb() {
     skillRoute((c, db, userId, id) => allowResubmit(db, userId, id, c.req.param("name"))),
   );
   web.delete("/agents/:id/skills/:name", skillRoute((c, db, userId, id) => removeSkill(db, userId, id, c.req.param("name"))));
+
+  /* Customer sheets (FEA-060): Steven reviews, edits and sends; agents only fill them. */
+
+  const sheetRoute = (fn: (c: PaContext, db: D1Database, userId: string, id: number) => Promise<unknown>) =>
+    async (c: PaContext) => {
+      try {
+        return c.json(await fn(c, c.env.PA_DB, c.get("userId"), Number(c.req.param("id"))));
+      } catch (err) {
+        return errorResponse(c, err);
+      }
+    };
+  web.get("/sheets", async (c) => c.json(await listSheets(c.env.PA_DB, c.get("userId"))));
+  web.get("/sheets/:id", sheetRoute((_c, db, userId, id) => getSheet(db, userId, id)));
+  web.put("/sheets/:id", sheetRoute(async (c, db, userId, id) => editSheet(db, userId, id, await body(c))));
+  web.delete("/sheets/:id", sheetRoute((_c, db, userId, id) => deleteSheet(db, userId, id)));
+  // Steven's own click: the questionnaire becomes an Outbox draft he sends himself.
+  web.post(
+    "/sheets/:id/draft",
+    sheetRoute(async (c, db, userId, id) => {
+      const { to, cc } = await body(c);
+      const s = await getSheet(db, userId, id);
+      if (!s.questionnaire_text) throw new WriteError("Validation failed: no open questions", [{ field: "questionnaire", reason: "the sheet has no open questions" }]);
+      return saveDraft(db, userId, {
+        to: typeof to === "string" ? to : "",
+        cc: typeof cc === "string" ? cc : undefined,
+        subject: `A few questions about your site - ${s.customer}`,
+        body:
+          "Hi,\n\nTo prepare a solar and battery proposal that fits your site, could you help us with the questions below?\n\n" +
+          s.questionnaire_text +
+          "\n\nThank you,\nSteven",
+      });
+    }),
+  );
 
   /* Users (admin) */
 

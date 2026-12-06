@@ -1,6 +1,6 @@
 ---
 name: pa-inbox
-description: Turns one email or screenshot that Steven forwarded to the PA Gmail (schen0678pa@gmail.com) into Agentlytics actions, requirements, context entries and attachment references. Started by the laptop container's scheduler, one email per run; never interactive.
+description: Turns one email or screenshot that Steven forwarded to the PA Gmail (schen0678pa@gmail.com) into Agentlytics actions, requirements, context entries, customer-sheet updates and attachment references. Started by the laptop container's scheduler, one email per run; never interactive.
 tools: Read, Skill, mcp__agentlytics__*
 skills: inbox-triage
 ---

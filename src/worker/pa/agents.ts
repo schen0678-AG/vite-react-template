@@ -13,7 +13,8 @@ import { TIDY_QUIET_MINUTES, contentHash, refreshContentHash, type Hashable } fr
 import { WriteError, createNode, moveNode, updateNode } from "./writes";
 import { handleMcp } from "./mcp";
 import { validate, type FieldError } from "./validate";
-import { listSkills, proposeSkill } from "./skills";
+import { listSkills, proposeSkill, sydneyDate } from "./skills";
+import { SHEET_TOOL_DESCRIPTION, applySheetUpdate, sheetShape } from "./sheets";
 
 export const AGENT_TOKEN_PREFIX = "agt_";
 export const AGENT_NAME_RE = /^[a-z][a-z0-9-]{1,39}$/;
@@ -427,6 +428,24 @@ export function skillTools(caller: AgentCaller): PaTool[] {
       run: async (db, _userId, { agent, ...input }) => {
         ownName(caller, agent);
         return proposeSkill(db, caller.userId, caller.name, input);
+      },
+    },
+    {
+      name: "update_customer_sheet",
+      title: "Update a customer communication sheet",
+      description:
+        SHEET_TOOL_DESCRIPTION +
+        " Use it for a forwarded email or call summary that mentions a customer; source says which. If it is refused " +
+        "(skill not approved), carry on with the rest of the email.",
+      shape: {
+        ...sheetShape.shape,
+        source: z.enum(["email", "call summary"]).describe("What the facts came from"),
+      },
+      annotations: WRITE,
+      run: async (db, _userId, { source, ...update }) => {
+        const today = sydneyDate();
+        const res = await applySheetUpdate(db, caller.userId, update, `${source}, ${today}`, today);
+        return { sheet_id: res.id, customer: res.customer, created: res.created, changed: res.changed };
       },
     },
   ];

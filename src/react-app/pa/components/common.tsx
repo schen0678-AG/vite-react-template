@@ -27,6 +27,8 @@ const STATUS_STYLE: Record<string, string> = {
   active: "bg-accent-soft text-accent",
   open: "bg-accent-soft text-accent",
   ready: "bg-accent-soft text-accent",
+  confirmed: "bg-accent-soft text-accent",
+  unknown: "bg-warn-soft text-warn",
   proposed: "bg-warn-soft text-warn",
   pending: "bg-warn-soft text-warn",
   failed: "bg-warn-soft text-warn",

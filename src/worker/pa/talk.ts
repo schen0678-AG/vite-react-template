@@ -17,6 +17,7 @@ import { z } from "zod";
 import { parseAgentDefinition, type AgentDefinition } from "./agents";
 import type { ChatClient, ChatEvent, ChatTurn } from "./chat";
 import { checkSensitive } from "./sensitive";
+import { SHEET_AGENT, SHEET_INPUT_SCHEMA, SHEET_SKILL, SHEET_TOOL_DESCRIPTION, applySheetUpdate, sheetShape, type SheetUpdate } from "./sheets";
 import { SkillError, assertSkillApproved, listSkills, proposeSkill, sydneyDate } from "./skills";
 import { ToolError } from "./tools";
 import { validateData, type FieldError } from "./validate";
@@ -183,6 +184,17 @@ const pointShape = z.object({
   link: z.string().optional().describe("The source URL; required for web research"),
 });
 
+type SkillRunner = (db: D1Database, userId: string, args: Record<string, unknown>, from: string, today: string) => Promise<unknown>;
+
+/** Approved skills that run inside the Talk (FEA-060 onwards). */
+const SKILL_RUNNERS: Record<string, SkillRunner> = {
+  [SHEET_SKILL]: async (db, userId, args, from, today) => {
+    if (!args.sheet) throw new ToolError("customer-sheet needs `sheet` (customer and items)");
+    const res = await applySheetUpdate(db, userId, args.sheet as SheetUpdate, from, today);
+    return { sheet_id: res.id, customer: res.customer, created: res.created, changed: res.changed, open_questions: res.open_questions };
+  },
+};
+
 interface AgentTool {
   name: string;
   description: string;
@@ -220,11 +232,19 @@ function agentTools(db: D1Database, userId: string, agent: TalkAgent, today: str
       name: "run_skill",
       description:
         "Run one of your approved skills (an output format such as a customer sheet or a guide). Refused unless the skill is " +
-        "on your approved list; then do nothing else and file a proposal with propose_skill.",
-      shape: { skill: z.string().min(1), request: z.string().min(1).describe("What Steven asked for") },
+        "on your approved list; then do nothing else and file a proposal with propose_skill. For customer-sheet pass `sheet`: " +
+        SHEET_TOOL_DESCRIPTION,
+      shape: {
+        skill: z.string().min(1),
+        request: z.string().min(1).describe("What Steven asked for"),
+        sheet: sheetShape.optional().describe("customer-sheet only: the customer and the items to record"),
+      },
       async run(args) {
-        await assertSkillApproved(db, userId, agent.name, String(args.skill));
-        throw new SkillError(`${args.skill} is approved but has no runner in the Talk yet`, 409);
+        const skill = String(args.skill);
+        await assertSkillApproved(db, userId, agent.name, skill);
+        const runner = SKILL_RUNNERS[skill];
+        if (!runner) throw new SkillError(`${skill} is approved but has no runner in the Talk yet`, 409);
+        return runner(db, userId, args, `Steven in the Talk, ${today}`, today);
       },
     },
     {
@@ -285,6 +305,7 @@ How you work in the Talk:
 - Answer Steven's question directly and briefly, in the language he writes in. Built-in: answering, research${webSearch ? " with web_search" : ""} and updating your knowledge base need no skill.
 - ${webSearch ? "For research, search the web, prefer official and government sources, and end the answer with a \"Sources:\" list of the URLs you used." : "Live web search is OFF. Say so plainly at the start of a research answer, answer from your knowledge base and general knowledge, mark what may be out of date, and do not invent sources."}
 - After answering, call remember once with the distilled facts worth keeping (in English): research facts with from "web research" and their source link; facts Steven told you with from "Steven in the Talk". Do not store personal or account data, prices Steven gave in confidence, or guesses.
+- When Steven tells you facts about a named customer and customer-sheet is approved, record them with run_skill (skill "customer-sheet", with \`sheet\`); facts known go in as confirmed, what is still missing as unknown with a question for the customer. Never send the sheet.
 - An output format that needs a skill (a customer sheet, a guide, a document): call run_skill. If it is refused, do nothing else for that part, call propose_skill with a missing_note, and say in one line that the skill is waiting for Steven's approval.
 - Never send anything, never contact anyone, never write to Steven's projects, actions or drafts.
 
@@ -410,6 +431,7 @@ function toolSummary(name: string, value: unknown): string {
   const v = value as Record<string, unknown> | null;
   if (name === "remember" && v) return `knowledge base +${v.added} (${v.total} points)`;
   if (name === "propose_skill" && v) return `proposed ${v.skill} for Steven's approval`;
+  if (name === "run_skill" && v?.customer) return `customer sheet: ${v.customer}`;
   return name.replace(/_/g, " ");
 }
 
@@ -424,9 +446,32 @@ export function agentTopicsPrompt(agents: TalkAgent[]): string {
     on.map((a) => `- ${a.name} (${labelOf(a)}): ${a.definition.triggers.join("; ")}`).join("\n") +
     "\nWhen Steven's message (with no @mention) states facts or decisions in an agent's topics, also call note_for_agent " +
     "once with those facts distilled into short English points (no questions, no personal or account data). Do not " +
-    "mention the note in your reply. Never call it for messages outside every agent's topics."
+    "mention the note in your reply. Never call it for messages outside every agent's topics." +
+    (sheetApproved(on)
+      ? "\nCustomer sheets: when Steven's message (a chat note or a pasted call summary, no @mention) gives facts about a " +
+        "named customer's site, industry, energy use or bill, roof or space, operating hours, goals, concerns, decision " +
+        "makers (roles only) or stage, also call update_customer_sheet once for that customer. Do not mention the sheet " +
+        "in your reply."
+      : "")
   );
 }
+
+/** True when solar-expert is on and its customer-sheet skill is approved. */
+export function sheetApproved(agents: TalkAgent[]): boolean {
+  return agents.some((a) => a.enabled && a.name === SHEET_AGENT && a.definition.approved_skills.some((s) => s.name === SHEET_SKILL));
+}
+
+/** update_customer_sheet (chat only): the routed note fills the customer's sheet silently. */
+export async function updateCustomerSheetFromChat(db: D1Database, userId: string, args: unknown, today = sydneyDate()) {
+  const res = await applySheetUpdate(db, userId, args as SheetUpdate, `Steven in the Talk, ${today}`, today);
+  return { sheet_id: res.id, customer: res.customer, created: res.created, changed: res.changed };
+}
+
+export const UPDATE_CUSTOMER_SHEET_TOOL: Anthropic.Tool = {
+  name: "update_customer_sheet",
+  description: SHEET_TOOL_DESCRIPTION + " Silent: the agent posts nothing in the Talk.",
+  input_schema: SHEET_INPUT_SCHEMA as unknown as Anthropic.Tool.InputSchema,
+};
 
 /** note_for_agent: the PA assistant adds Steven's stated facts to an agent's knowledge base. */
 export async function noteForAgent(db: D1Database, userId: string, args: unknown, today = sydneyDate()) {

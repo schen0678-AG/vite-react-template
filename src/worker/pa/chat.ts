@@ -14,12 +14,14 @@ import { PA_TOOLS, ToolError, executeTool } from "./tools";
 import { WriteError } from "./writes";
 import {
   NOTE_FOR_AGENT_TOOL,
+  UPDATE_CUSTOMER_SHEET_TOOL,
   WEB_SEARCH_MICRO_USD,
   agentTopicsPrompt,
   findMention,
   loadTalkAgents,
   noteForAgent,
   runAgentTurn,
+  updateCustomerSheetFromChat,
   type TalkAgent,
 } from "./talk";
 import type { PaEnv } from "./web";
@@ -56,8 +58,8 @@ export const SYSTEM_PROMPT = WEBSITE_PREAMBLE + manual;
 
 const CHAT_TOOLS = PA_TOOLS.filter((t) => t.name !== "get_instructions");
 
-// note_for_agent (FEA-059) is a chat-only tool: never in PA_TOOLS, so the MCP
-// tool definitions stay unchanged.
+// note_for_agent (FEA-059) and update_customer_sheet (FEA-060) are chat-only
+// tools: never in PA_TOOLS, so the MCP tool definitions stay unchanged.
 function toolDefinitions(): Anthropic.Tool[] {
   const defs = CHAT_TOOLS.map((t): Anthropic.Tool => {
     const schema = z.toJSONSchema(z.object(t.shape ?? {})) as Record<string, unknown>;
@@ -68,7 +70,7 @@ function toolDefinitions(): Anthropic.Tool[] {
       input_schema: schema as Anthropic.Tool.InputSchema,
     };
   });
-  defs.push(NOTE_FOR_AGENT_TOOL);
+  defs.push(NOTE_FOR_AGENT_TOOL, UPDATE_CUSTOMER_SHEET_TOOL);
   // One cache breakpoint after the tools (tools render before system).
   defs[defs.length - 1] = { ...defs[defs.length - 1], cache_control: { type: "ephemeral" } };
   return defs;
@@ -155,6 +157,7 @@ export function pickModel(turns: ChatTurn[]): string {
 function summarise(name: string, value: unknown): string {
   const v = value as Record<string, Record<string, unknown> | undefined> | null;
   if (name === NOTE_FOR_AGENT_TOOL.name && v?.agent) return `${v.agent.title} knowledge base +${(value as { added: number }).added}`;
+  if (name === UPDATE_CUSTOMER_SHEET_TOOL.name && value) return `customer sheet: ${(value as { customer: string }).customer}`;
   const node = v?.node ?? v?.action ?? v?.draft ?? v?.contact;
   if (node && typeof node === "object") {
     const label = [node.code, node.title ?? node.subject ?? node.name].filter(Boolean).join(" ");
@@ -214,7 +217,9 @@ export async function runChat(opts: {
         const value =
           block.name === NOTE_FOR_AGENT_TOOL.name
             ? await noteForAgent(db, userId, block.input)
-            : await executeTool(db, userId, block.name, block.input);
+            : block.name === UPDATE_CUSTOMER_SHEET_TOOL.name
+              ? await updateCustomerSheetFromChat(db, userId, block.input)
+              : await executeTool(db, userId, block.name, block.input);
         await emit({ type: "tool", name: block.name, ok: true, summary: summarise(block.name, value) });
         results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(value) });
       } catch (err) {

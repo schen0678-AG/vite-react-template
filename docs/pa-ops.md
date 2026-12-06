@@ -9,7 +9,7 @@ Agentlytics connects to no company system. Input is chat plus the PA Gmail (`sch
 | What | Where |
 | --- | --- |
 | D1 database | `agentlytics` (binding `PA_DB`), id `fa0d142a-25f9-4550-8321-9f591f11667f` |
-| Schema + seed | `pa/migrations/0001_init.sql`, `0002_seed.sql`, `0003_outbox.sql` (drafts rebuilt: nullable action_id, status, sent_at, deleted_at), `0004_phase3.sql` (`plan_docs`, `chat_usage`, `users.onboarded_at`), `0005_agents.sql` (agent `last_error`, `created_at`, unique `token_hash`), `0006_tidy.sql`, `0007_tags.sql`, `0008_agent_template.sql` (`agents.definition_yaml`, `agent_memory`), `0009_skill_approval.sql` (`skill_proposals`, `skill_rejections`) — wrangler D1 migrations; never edit an applied one |
+| Schema + seed | `pa/migrations/0001_init.sql`, `0002_seed.sql`, `0003_outbox.sql` (drafts rebuilt: nullable action_id, status, sent_at, deleted_at), `0004_phase3.sql` (`plan_docs`, `chat_usage`, `users.onboarded_at`), `0005_agents.sql` (agent `last_error`, `created_at`, unique `token_hash`), `0006_tidy.sql`, `0007_tags.sql`, `0008_agent_template.sql` (`agents.definition_yaml`, `agent_memory`), `0009_skill_approval.sql` (`skill_proposals`, `skill_rejections`), `0010_customer_sheets.sql` (`customer_sheets`) — wrangler D1 migrations; never edit an applied one |
 | JSON Schemas | `schemas/*.schema.json` |
 | Worker code | `src/worker/pa/` — `tools.ts` (the tool registry, shared by MCP and the chat), `mcp.ts` (MCP server over the registry), `web.ts` (website REST API `/api/pa/*`), `session.ts` (website login + cookie), `chat.ts` (chat assistant), `queries.ts` (reads), `writes.ts` (writes), `validate.ts`, `sensitive.ts` (PII check), `codes.ts`, `outbox.ts` (mailto / .eml builders), `oauth.ts` (OAuth + consent + Google sign-in), `instructions.md` (operating manual) |
 | OAuth storage | KV namespace bound as `OAUTH_KV` (clients, grants, hashed tokens — managed by `@cloudflare/workers-oauth-provider`) |
@@ -185,6 +185,15 @@ A skill joins an agent's `approved_skills` only when Steven approves it. Code: `
 - **No @mention.** No agent speaks. When Steven states solar facts, the assistant's own Sonnet call adds them silently with the chat-only `note_for_agent` tool (`from: Steven in the Talk, <date>`). The tool is not in `PA_TOOLS`, so the MCP tool definitions stay unchanged.
 - **Web search.** On by default. Set the Worker variable `PA_WEB_SEARCH=off` to turn it off; the agent also drops the tool by itself if the API rejects it. Without search, research answers say that live search is off.
 - **Cost.** Agent turns use the paid API (Sonnet) and count toward the chat usage figure, web searches at US$10 per 1,000.
+
+## Customer communication sheet (REQ-006 phase 4, FEA-060)
+
+Skill 1 of the Solar Domain Expert: `customer-sheet`. Code `src/worker/pa/sheets.ts`; table `customer_sheets` (migration 0010, one live sheet per user + agent + normalised customer name, soft delete); fields in `schemas/customer-sheet.schema.json` (8 sections of items `{topic, point?, status confirmed|unknown, question?, from, date}` + `open_questions`).
+
+- **Approval.** File the proposal once (idempotent, never approves): `node scripts/pa-propose-customer-sheet.mjs --user steven [--remote]`. Steven approves it in Settings -> Agents -> Solar Domain Expert -> Skills. Until then every agent write is refused with "Missing skill" (`assertSkillApproved` in `applySheetUpdate`).
+- **Inputs.** Website chat without @mention: the assistant calls the chat-only tool `update_customer_sheet` (listed in its prompt only once the skill is approved) and says nothing about it; no agent speaks. `@Solar Expert ...`: the agent records facts with `run_skill` (skill `customer-sheet`, `sheet`). PA Gmail: pa-inbox calls the `/agent-mcp` tool `update_customer_sheet` with `source` email or call summary (`inbox-triage` rule 7). The `/mcp` tool set is unchanged.
+- **Merge.** Items match by section + topic; newer input replaces, unknown becomes confirmed when the fact arrives, an agent never turns a confirmed item back to unknown. Every text passes the sensitive-data check; email addresses are refused (decision makers are roles).
+- **Website.** Customers (`/assistant/customers`): list, sheet detail, Edit (items Steven changes are marked "Steven (edited)"), Delete, and the open-questions questionnaire with Copy and Create Outbox draft (Steven enters the customer's address; the draft waits in the Outbox, never sent). REST: `GET /api/pa/sheets`, `GET|PUT|DELETE /api/pa/sheets/:id`, `POST /api/pa/sheets/:id/draft`.
 
 ## Backup = D1 Time Travel (point-in-time recovery)
 
