@@ -1,5 +1,5 @@
 // Settings: contacts and groups, writing style, agents and their online
-// status, and (admin only) user management with read-only "view as".
+// status, install keys for the skills pack, and (admin only) user management with read-only "view as".
 
 import { useState } from "react";
 import { toast } from "sonner";
@@ -603,6 +603,114 @@ function Agents({ readOnly }: { readOnly: boolean }) {
   );
 }
 
+/* ── Install keys ──────────────────────────────────────────── */
+
+// The skills pack (phase-planner, phase-executor, feature-orchestrator) is
+// only downloadable with an install key. One key per machine, so a lost
+// laptop can be revoked alone.
+
+interface InstallKey {
+  id: number;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+const installCommand = (key: string) =>
+  `curl -fsSL ${location.origin}/setup/install.sh | sh -s -- --key ${key} --machine work`;
+
+function InstallKeys({ readOnly }: { readOnly: boolean }) {
+  const { data } = useApi<{ keys: InstallKey[] }>("/install-keys");
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const [key, setKey] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState<InstallKey | null>(null);
+
+  const add = async () => {
+    try {
+      const res = await pa<{ key: string }>("POST", "/install-keys", { name });
+      setName("");
+      setError("");
+      setKey(res.key);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  return (
+    <div>
+      <p className="mb-4 text-sm text-muted-foreground">
+        The skills pack downloads only with an install key. Make one key per machine and revoke it when the machine is
+        gone. Re-runs on the same machine reuse the saved key.
+      </p>
+      {!readOnly && (
+        <div className="mb-6 grid gap-2 sm:grid-cols-[1fr_auto]">
+          <Input placeholder="Machine name, e.g. work laptop" value={name} onChange={(e) => setName(e.target.value)} />
+          <Button onClick={add} disabled={!name.trim()}>
+            Create key
+          </Button>
+          <ErrorText>{error}</ErrorText>
+        </div>
+      )}
+      {data && data.keys.length === 0 && <p className="text-sm text-muted-foreground">No install keys yet.</p>}
+      <ul>
+        {data?.keys.map((k) => (
+          <li key={k.id} className="flex flex-wrap items-center gap-3 border-b border-border py-3">
+            <div className="min-w-0 flex-1">
+              <div className={cn("text-sm font-medium", k.revoked_at && "text-muted-foreground line-through")}>{k.name}</div>
+              <div className="text-xs text-muted-foreground">
+                Created {shortDate(k.created_at)}
+                {k.last_used_at ? ` · last used ${shortDate(k.last_used_at)}` : " · never used"}
+                {k.revoked_at && ` · revoked ${shortDate(k.revoked_at)}`}
+              </div>
+            </div>
+            {!readOnly && !k.revoked_at && (
+              <Button size="sm" variant="quiet" onClick={() => setRevoking(k)}>
+                Revoke
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <Dialog
+        open={key !== null}
+        onOpenChange={(open) => !open && setKey(null)}
+        title="Install key"
+        description="Copy the install command now — the key isn't shown again. Change --machine work to personal on a personal machine."
+      >
+        <code className="block break-all rounded-pa border border-border bg-muted p-2 text-xs">{installCommand(key ?? "")}</code>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button
+            onClick={() =>
+              navigator.clipboard.writeText(installCommand(key ?? "")).then(
+                () => toast("Copied"),
+                () => toast("Copy failed — select the text instead"),
+              )
+            }
+          >
+            Copy command
+          </Button>
+          <Button variant="primary" onClick={() => setKey(null)}>
+            Done
+          </Button>
+        </div>
+      </Dialog>
+      <ConfirmDialog
+        open={revoking !== null}
+        onOpenChange={(open) => !open && setRevoking(null)}
+        title={`Revoke the key for ${revoking?.name ?? ""}?`}
+        description="That machine can no longer download the skills pack. Skills already installed there stay."
+        confirmLabel="Revoke"
+        onConfirm={async () => {
+          if (!revoking) return;
+          await pa("DELETE", `/install-keys/${revoking.id}`).catch((err) => toast(errorText(err)));
+        }}
+      />
+    </div>
+  );
+}
+
 /* ── Users (admin) ─────────────────────────────────────────── */
 
 interface User {
@@ -688,6 +796,7 @@ export default function SettingsPage() {
     { id: "contacts", label: "Contacts" },
     { id: "style", label: "Writing style" },
     { id: "agents", label: "Agents" },
+    { id: "install", label: "Install keys" },
     ...(isAdmin && !readOnly ? [{ id: "users", label: "Users" }] : []),
   ];
   const [tab, setTab] = useState("contacts");
@@ -715,6 +824,7 @@ export default function SettingsPage() {
         {tab === "contacts" && <Contacts readOnly={readOnly} />}
         {tab === "style" && <WritingStyle readOnly={readOnly} />}
         {tab === "agents" && <Agents readOnly={readOnly} />}
+        {tab === "install" && <InstallKeys readOnly={readOnly} />}
         {tab === "users" && isAdmin && <Users selfId={me.user.id} />}
       </div>
       <div className="mt-12 border-t border-border pt-4">

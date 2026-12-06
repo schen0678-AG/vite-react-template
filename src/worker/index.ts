@@ -4,6 +4,7 @@ import { googleAuth, type AuthedVars } from "./auth";
 import { registerOAuthRoutes, withOAuth } from "./pa/oauth";
 import { registerSessionRoutes } from "./pa/session";
 import { buildPaWeb } from "./pa/web";
+import { serveSetup } from "./pa/install-keys";
 import { registerMathRoutes } from "./math";
 
 const app = new Hono<{ Bindings: Env; Variables: AuthedVars }>();
@@ -24,6 +25,10 @@ registerOAuthRoutes(app);
 // REST API at /api/pa/* (cookie auth; googleAuth skips it — see worker/auth.ts).
 registerSessionRoutes(app);
 app.route("/api/pa", buildPaWeb());
+
+// Skills install pack: install.sh is public, the pack needs an install key
+// (Settings -> Install keys). "/setup/*" is in run_worker_first.
+app.get("/setup/*", serveSetup);
 
 // SPA fallback: any non-/api path that doesn't match a route falls through to
 // the static asset handler, which serves index.html for unknown paths thanks

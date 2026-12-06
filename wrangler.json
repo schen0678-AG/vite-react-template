@@ -22,6 +22,7 @@
 			"/register",
 			"/oauth/*",
 			"/pa/*",
+			"/setup/*",
 			"/.well-known/*"
 		]
 	},

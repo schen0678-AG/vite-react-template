@@ -15,12 +15,14 @@ The existing settings are kept. Before the first change, a backup is saved as `s
 
 ## Run
 
-On any machine, no repo needed:
+On any machine, no repo needed. The pack is private: first create an install key on agenlytics.ai, **Settings → Install keys** (one per machine; the dialog shows the full command once):
 
 ```bash
-curl -fsSL https://agenlytics.ai/setup/install.sh | sh -s -- --machine personal   # the Mac
-curl -fsSL https://agenlytics.ai/setup/install.sh | sh -s -- --machine work       # the work computer
+curl -fsSL https://agenlytics.ai/setup/install.sh | sh -s -- --key <install key> --machine personal   # the Mac
+curl -fsSL https://agenlytics.ai/setup/install.sh | sh -s -- --key <install key> --machine work       # the work computer
 ```
+
+`install.sh` itself is public; it downloads `claude-setup.tgz` with `Authorization: Bearer <key>`, and without a live key the pack answers 404. The key is saved to `~/.claude/agenlytics-install-key` (mode 600), so later runs on that machine can leave out `--key`. Revoking a key on the Settings page stops that machine downloading; skills already installed there stay.
 
 `--machine` writes `~/.claude/agenlytics-machine.json`. feature-orchestrator only runs features whose project is tagged with this machine (`personal` or `work`) and refuses to start without it. Leave the flag out on later runs to keep the current value.
 

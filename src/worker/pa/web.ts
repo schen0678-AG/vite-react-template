@@ -26,6 +26,7 @@ import { deleteGuide, getGuide, getGuideForSheet, listGuides } from "./guides";
 import { dismissFlag, listFlags } from "./coreview";
 import { PIPELINE_GROUPS, pipelineOverview } from "./pipeline";
 import { saveDraft } from "./writes";
+import { issueInstallKey, listInstallKeys, revokeInstallKey } from "./install-keys";
 
 export type PaVars = {
   /** Whose data this request reads / writes (the viewed user when an admin views as). */
@@ -487,6 +488,21 @@ export function buildPaWeb() {
   web.delete("/agents/:id/token", async (c) => {
     const ok = await revokeToken(c.env.PA_DB, c.get("userId"), Number(c.req.param("id")));
     return ok ? c.json({ revoked: true }) : c.json({ error: "Not found: agent" }, 404);
+  });
+
+  /* Install keys: who may download the skills pack (/setup/claude-setup.tgz). */
+
+  web.get("/install-keys", async (c) => c.json({ keys: await listInstallKeys(c.env.PA_DB, c.get("userId")) }));
+  web.post("/install-keys", async (c) => {
+    const { name } = await body(c);
+    if (typeof name !== "string" || !name.trim() || name.trim().length > 60) {
+      return c.json({ error: "Validation failed", errors: [{ field: "name", reason: "1-60 characters, e.g. work laptop" }] }, 400);
+    }
+    return c.json(await issueInstallKey(c.env.PA_DB, c.get("userId"), name.trim()));
+  });
+  web.delete("/install-keys/:id", async (c) => {
+    const ok = await revokeInstallKey(c.env.PA_DB, c.get("userId"), Number(c.req.param("id")));
+    return ok ? c.json({ revoked: true }) : c.json({ error: "Not found: install key" }, 404);
   });
 
   /* Skill approval (FEA-058): only the signed-in owner decides; agents only propose. */
