@@ -12,6 +12,7 @@ import { PA_TOOLS, ToolError, type PaTool } from "./tools";
 import { TIDY_QUIET_MINUTES, contentHash, refreshContentHash, type Hashable } from "./tidy";
 import { WriteError, createNode, moveNode, updateNode } from "./writes";
 import { handleMcp } from "./mcp";
+import { validate, type FieldError } from "./validate";
 
 export const AGENT_TOKEN_PREFIX = "agt_";
 export const AGENT_NAME_RE = /^[a-z][a-z0-9-]{1,39}$/;
@@ -534,3 +535,68 @@ export async function handleAgentMcp(req: Request, env: Env): Promise<Response> 
 
 // Re-exported so callers can tell tool errors apart.
 export { ToolError, WriteError };
+
+/* ── Agent template (FEA-057) ──────────────────────────────── */
+
+// Every agent is defined by exactly seven fields (schemas/agent.schema.json);
+// nothing outside them is allowed. name, target, enabled and the token are
+// platform identity, not part of the definition. Each agent also owns one
+// agent_memory row, its domain memory, created together with the agent.
+
+export const AGENT_FIELDS = ["role", "triggers", "memory", "inputs", "outputs", "boundaries", "approved_skills"] as const;
+
+export interface ApprovedSkill {
+  name: string;
+  approved_on: string;
+}
+
+export interface AgentDefinition {
+  role: string;
+  triggers: string[];
+  memory: string[];
+  inputs: string[];
+  outputs: string[];
+  boundaries: string[];
+  approved_skills: ApprovedSkill[];
+}
+
+export type DefinitionResult = { ok: true; data: AgentDefinition } | { ok: false; errors: FieldError[] };
+
+/** Validates a definition (YAML text). A top-level key outside the seven is named as such. */
+export function parseAgentDefinition(yamlText: unknown): DefinitionResult {
+  if (typeof yamlText !== "string" || !yamlText.trim()) {
+    return { ok: false, errors: [{ field: "definition_yaml", reason: "required: the seven template fields" }] };
+  }
+  const res = validate("agent", yamlText);
+  if (res.ok) return { ok: true, data: res.data as unknown as AgentDefinition };
+  return {
+    ok: false,
+    errors: res.errors.map((e) =>
+      e.reason === "unknown field" && !/[.[]/.test(e.field)
+        ? { field: e.field, reason: "not one of the seven template fields" }
+        : e,
+    ),
+  };
+}
+
+/** Approved skills compared by content (order matters: it is the locked list). */
+export function sameSkills(a: ApprovedSkill[], b: ApprovedSkill[]): boolean {
+  const norm = (s: ApprovedSkill[]) => JSON.stringify(s.map((x) => [x.name, x.approved_on]));
+  return norm(a) === norm(b);
+}
+
+/** Creates the agent's empty domain memory (no-op if it exists). */
+export function createAgentMemory(db: D1Database, userId: string, name: string): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT OR IGNORE INTO agent_memory (agent_id, user_id)
+       SELECT id, user_id FROM agents WHERE user_id = ? AND name = ?`,
+    )
+    .bind(userId, name);
+}
+
+/** The agent's domain memory points (empty when it has none yet). */
+export function memoryPoints(pointsYaml: string | null | undefined): unknown[] {
+  const points = yamlOf(pointsYaml).points;
+  return Array.isArray(points) ? points : [];
+}

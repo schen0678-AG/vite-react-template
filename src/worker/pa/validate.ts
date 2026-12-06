@@ -9,8 +9,10 @@ import projectSchema from "../../../schemas/project.schema.json";
 import requirementSchema from "../../../schemas/requirement.schema.json";
 import featureSchema from "../../../schemas/feature.schema.json";
 import actionSchema from "../../../schemas/action.schema.json";
+import agentSchema from "../../../schemas/agent.schema.json";
+import agentMemorySchema from "../../../schemas/agent-memory.schema.json";
 
-export type SchemaType = "project" | "requirement" | "feature" | "action" | "context";
+export type SchemaType = "project" | "requirement" | "feature" | "action" | "context" | "agent" | "agent_memory";
 
 export interface FieldError {
   field: string;
@@ -27,6 +29,8 @@ const SCHEMAS = {
   feature: featureSchema,
   action: actionSchema,
   context: contextSchema,
+  agent: agentSchema,
+  agent_memory: agentMemorySchema,
 } as const;
 
 const validators = new Map<SchemaType, Validator>();

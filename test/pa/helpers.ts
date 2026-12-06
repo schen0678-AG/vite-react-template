@@ -115,3 +115,14 @@ export function client(token: string) {
     },
   };
 }
+
+/** A valid seven-field agent definition (FEA-057), for tests that register agents. */
+export function agentDefinition(role = "Test agent", approved: { name: string; approved_on: string }[] = []): string {
+  const skills = approved.length
+    ? `approved_skills:\n${approved.map((s) => `  - name: ${s.name}\n    approved_on: "${s.approved_on}"`).join("\n")}\n`
+    : "approved_skills: []\n";
+  return (
+    `role: ${role}\ntriggers: [a test trigger]\nmemory: [test decisions]\ninputs: [test input]\n` +
+    `outputs: [test output]\nboundaries: [never sends anything]\n${skills}`
+  );
+}

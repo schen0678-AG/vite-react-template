@@ -6,7 +6,7 @@ import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { contentHash } from "../../src/worker/pa/tidy";
 import { SESSION_COOKIE, createSession } from "../../src/worker/pa/session";
-import { ORIGIN, addUser, client, mcpRequest, tokenFor, type ToolResult } from "./helpers";
+import { ORIGIN, addUser, client, mcpRequest, tokenFor, type ToolResult, agentDefinition } from "./helpers";
 
 /* ── Helpers ───────────────────────────────────────────────── */
 
@@ -15,7 +15,7 @@ async function registerAgent(userId: string, name: string): Promise<string> {
   const res = await exports.default.fetch(`${ORIGIN}/api/pa/agents`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, definition_yaml: agentDefinition() }),
   });
   expect(res.status).toBe(200);
   return ((await res.json()) as { token: string }).token;

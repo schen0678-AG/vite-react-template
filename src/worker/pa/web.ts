@@ -11,7 +11,15 @@ import { sessionUser } from "./session";
 import { ToolError, executeTool } from "./tools";
 import { WriteError, createNode, setNodeTags } from "./writes";
 import { registerChatRoutes } from "./chat";
-import { AGENT_NAME_RE, issueToken, revokeToken } from "./agents";
+import {
+  AGENT_NAME_RE,
+  createAgentMemory,
+  issueToken,
+  memoryPoints,
+  parseAgentDefinition,
+  revokeToken,
+  sameSkills,
+} from "./agents";
 
 export type PaVars = {
   /** Whose data this request reads / writes (the viewed user when an admin views as). */
@@ -315,25 +323,61 @@ export function buildPaWeb() {
 
   web.get("/agents", async (c) => {
     const res = await c.env.PA_DB.prepare(
-      `SELECT id, name, target, description, enabled, last_seen, last_error, token_hash IS NOT NULL AS has_token
-       FROM agents WHERE user_id = ? ORDER BY name`,
+      `SELECT a.id, a.name, a.target, a.description, a.enabled, a.last_seen, a.last_error,
+              a.token_hash IS NOT NULL AS has_token, a.definition_yaml, m.points_yaml
+       FROM agents a LEFT JOIN agent_memory m ON m.agent_id = a.id
+       WHERE a.user_id = ? ORDER BY a.name`,
     )
       .bind(c.get("userId"))
-      .all<{ last_seen: string | null; enabled: number; has_token: number }>();
+      .all<{
+        last_seen: string | null;
+        enabled: number;
+        has_token: number;
+        definition_yaml: string | null;
+        points_yaml: string | null;
+      }>();
     const now = Date.now();
     return c.json({
-      agents: res.results.map((a) => ({
+      agents: res.results.map(({ definition_yaml, points_yaml, ...a }) => {
+        const def = parseAgentDefinition(definition_yaml);
+        return {
+          ...a,
+          enabled: Boolean(a.enabled),
+          has_token: Boolean(a.has_token),
+          online: a.last_seen ? now - Date.parse(`${a.last_seen.replace(" ", "T")}Z`) < ONLINE_WINDOW_MS : false,
+          has_definition: def.ok,
+          definition: def.ok ? def.data : null,
+          has_memory: points_yaml !== null,
+          memory_points: memoryPoints(points_yaml).length,
+        };
+      }),
+    });
+  });
+  // One agent with its definition (the seven template fields) and its domain memory.
+  web.get("/agents/:id", async (c) => {
+    const row = await c.env.PA_DB.prepare(
+      `SELECT a.id, a.name, a.target, a.description, a.enabled, a.definition_yaml, m.points_yaml
+       FROM agents a LEFT JOIN agent_memory m ON m.agent_id = a.id
+       WHERE a.user_id = ? AND a.id = ?`,
+    )
+      .bind(c.get("userId"), Number(c.req.param("id")))
+      .first<{ enabled: number; definition_yaml: string | null; points_yaml: string | null }>();
+    if (!row) return c.json({ error: "Not found: agent" }, 404);
+    const { definition_yaml, points_yaml, ...a } = row;
+    const def = parseAgentDefinition(definition_yaml);
+    return c.json({
+      agent: {
         ...a,
         enabled: Boolean(a.enabled),
-        has_token: Boolean(a.has_token),
-        online: a.last_seen ? now - Date.parse(`${a.last_seen.replace(" ", "T")}Z`) < ONLINE_WINDOW_MS : false,
-      })),
+        definition: def.ok ? def.data : null,
+        memory: points_yaml === null ? null : { points: memoryPoints(points_yaml) },
+      },
     });
   });
   // Registering an agent issues its token; the plaintext is returned once only.
   web.post("/agents", async (c) => {
     const db = c.env.PA_DB;
-    const { name, target, description } = await body(c);
+    const { name, target, description, definition_yaml } = await body(c);
     const errors = [];
     if (typeof name !== "string" || !AGENT_NAME_RE.test(name.trim())) {
       errors.push({ field: "name", reason: "lowercase letters, digits and dashes, e.g. pa-inbox" });
@@ -342,22 +386,51 @@ export function buildPaWeb() {
     if (description !== undefined && typeof description !== "string") {
       errors.push({ field: "description", reason: "must be text" });
     }
+    // Every agent is defined by the seven template fields (FEA-057).
+    const def = parseAgentDefinition(definition_yaml);
+    if (!def.ok) errors.push(...def.errors);
     if (errors.length) return c.json({ error: "Validation failed", errors }, 400);
-    const row = await db
-      .prepare(
-        `INSERT INTO agents (user_id, name, target, description, created_at) VALUES (?, ?, ?, ?, datetime('now'))
-         ON CONFLICT (user_id, name) DO NOTHING RETURNING id`,
-      )
-      .bind(c.get("userId"), (name as string).trim(), ((target as string) ?? "").trim(), ((description as string) ?? "").trim())
-      .first<{ id: number }>();
+    const userId = c.get("userId");
+    const agentName = (name as string).trim();
+    const [inserted] = await db.batch([
+      db
+        .prepare(
+          `INSERT INTO agents (user_id, name, target, description, definition_yaml, created_at)
+           VALUES (?, ?, ?, ?, ?, datetime('now'))
+           ON CONFLICT (user_id, name) DO NOTHING RETURNING id`,
+        )
+        .bind(userId, agentName, ((target as string) ?? "").trim(), ((description as string) ?? "").trim(), definition_yaml as string),
+      createAgentMemory(db, userId, agentName),
+    ]);
+    const row = (inserted.results as { id: number }[])[0];
     if (!row) return c.json({ error: `An agent named ${name} already exists` }, 409);
     const token = await issueToken(db, c.get("userId"), row.id);
     return c.json({ id: row.id, token });
   });
   web.patch("/agents/:id", async (c) => {
-    const { enabled, target, description } = await body(c);
+    const { enabled, target, description, definition_yaml } = await body(c);
     const sets: string[] = [];
     const binds: (string | number)[] = [];
+    if (definition_yaml !== undefined) {
+      const def = parseAgentDefinition(definition_yaml);
+      if (!def.ok) return c.json({ error: "Validation failed", errors: def.errors }, 400);
+      const current = await c.env.PA_DB.prepare("SELECT definition_yaml FROM agents WHERE user_id = ? AND id = ?")
+        .bind(c.get("userId"), Number(c.req.param("id")))
+        .first<{ definition_yaml: string | null }>();
+      if (!current) return c.json({ error: "Not found: agent" }, 404);
+      const old = parseAgentDefinition(current.definition_yaml);
+      if (!sameSkills(old.ok ? old.data.approved_skills : [], def.data.approved_skills)) {
+        return c.json(
+          {
+            error: "Validation failed",
+            errors: [{ field: "approved_skills", reason: "skill changes go through approval (Phase 2), not an edit" }],
+          },
+          400,
+        );
+      }
+      sets.push("definition_yaml = ?");
+      binds.push(definition_yaml as string);
+    }
     if (typeof enabled === "boolean") {
       sets.push("enabled = ?");
       binds.push(enabled ? 1 : 0);
@@ -370,13 +443,15 @@ export function buildPaWeb() {
       sets.push("description = ?");
       binds.push(description.trim());
     }
-    if (!sets.length) return c.json({ error: "Nothing to update — pass enabled, target or description" }, 400);
+    if (!sets.length) return c.json({ error: "Nothing to update — pass enabled, target, description or definition_yaml" }, 400);
     const row = await c.env.PA_DB.prepare(
       `UPDATE agents SET ${sets.join(", ")} WHERE user_id = ? AND id = ? RETURNING id, name, target, description, enabled`,
     )
       .bind(...binds, c.get("userId"), Number(c.req.param("id")))
-      .first<{ enabled: number }>();
-    return row ? c.json({ agent: { ...row, enabled: Boolean(row.enabled) } }) : c.json({ error: "Not found: agent" }, 404);
+      .first<{ name: string; enabled: number }>();
+    if (!row) return c.json({ error: "Not found: agent" }, 404);
+    if (definition_yaml !== undefined) await createAgentMemory(c.env.PA_DB, c.get("userId"), row.name).run();
+    return c.json({ agent: { ...row, enabled: Boolean(row.enabled) } });
   });
   web.post("/agents/:id/token", async (c) => {
     const token = await issueToken(c.env.PA_DB, c.get("userId"), Number(c.req.param("id")));

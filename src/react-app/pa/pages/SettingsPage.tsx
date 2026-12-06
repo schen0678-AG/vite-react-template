@@ -159,6 +159,70 @@ interface Agent {
   last_seen: string | null;
   last_error: string | null;
   online: boolean;
+  has_definition: boolean;
+  definition: AgentDefinition | null;
+  has_memory: boolean;
+  memory_points: number;
+}
+
+// Every agent is defined by the same seven fields (FEA-057); nothing else.
+interface AgentDefinition {
+  role: string;
+  triggers: string[];
+  memory: string[];
+  inputs: string[];
+  outputs: string[];
+  boundaries: string[];
+  approved_skills: { name: string; approved_on: string }[];
+}
+
+const DEFINITION_SKELETON = `role: One sentence: the domain it owns and the judgement it gives
+triggers:
+  - Topics, keywords or projects that route work to it
+memory:
+  - What its domain memory holds
+inputs:
+  - Where its work comes from
+outputs:
+  - The formats its approved skills produce
+boundaries:
+  - Never sends anything; drafts only
+approved_skills: []
+`;
+
+function AgentDefinitionView({ d, memoryPoints }: { d: AgentDefinition; memoryPoints: number }) {
+  const rows: [string, string[]][] = [
+    ["Role", [d.role]],
+    ["Triggers", d.triggers],
+    ["Memory", d.memory],
+    ["Inputs", d.inputs],
+    ["Outputs", d.outputs],
+    ["Boundaries", d.boundaries],
+    ["Approved skills", d.approved_skills.length ? d.approved_skills.map((s) => `${s.name} (approved ${s.approved_on})`) : ["None yet"]],
+  ];
+  return (
+    <details className="mt-1 text-sm">
+      <summary className="cursor-pointer text-muted-foreground">
+        Definition · memory {memoryPoints} {memoryPoints === 1 ? "point" : "points"}
+      </summary>
+      <dl className="mt-2 grid gap-x-3 gap-y-1 sm:grid-cols-[9rem_1fr]">
+        {rows.map(([label, items]) => (
+          <div key={label} className="contents">
+            <dt className="font-medium">{label}</dt>
+            <dd className="text-muted-foreground">
+              {items.length === 1 ? items[0] : (
+                <ul className="list-disc pl-4">
+                  {items.map((t, i) => (
+                    <li key={i}>{t}</li>
+                  ))}
+                </ul>
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
 }
 
 function TokenDialog({ token, onClose }: { token: string | null; onClose: () => void }) {
@@ -207,6 +271,11 @@ function AgentRow({ a, readOnly, onToken }: { a: Agent; readOnly: boolean; onTok
             {a.name} {!a.enabled && <span className="text-xs font-normal text-muted-foreground">(off)</span>}
           </div>
           {a.description && <p className="text-sm text-muted-foreground">{a.description}</p>}
+          {a.definition ? (
+            <AgentDefinitionView d={a.definition} memoryPoints={a.memory_points} />
+          ) : (
+            <p className="mt-1 rounded-pa bg-warn-soft px-2.5 py-1.5 text-xs text-warn">No seven-field definition yet</p>
+          )}
           <InlineText
             className="text-sm text-muted-foreground"
             value={a.target}
@@ -253,14 +322,15 @@ function AgentRow({ a, readOnly, onToken }: { a: Agent; readOnly: boolean; onTok
 
 function Agents({ readOnly }: { readOnly: boolean }) {
   const { data } = useApi<{ agents: Agent[] }>("/agents");
-  const [form, setForm] = useState({ name: "", target: "laptop", description: "" });
+  const blank = { name: "", target: "laptop", description: "", definition_yaml: DEFINITION_SKELETON };
+  const [form, setForm] = useState(blank);
   const [error, setError] = useState("");
   const [token, setToken] = useState<string | null>(null);
 
   const add = async () => {
     try {
       const res = await pa<{ token: string }>("POST", "/agents", form);
-      setForm({ name: "", target: "laptop", description: "" });
+      setForm(blank);
       setError("");
       setToken(res.token);
     } catch (err) {
@@ -278,6 +348,13 @@ function Agents({ readOnly }: { readOnly: boolean }) {
           <Button onClick={add} disabled={!form.name.trim()}>
             Add agent
           </Button>
+          <Textarea
+            className="font-mono text-xs sm:col-span-4"
+            rows={14}
+            aria-label="Definition (the seven template fields, YAML)"
+            value={form.definition_yaml}
+            onChange={(e) => setForm({ ...form, definition_yaml: e.target.value })}
+          />
           <ErrorText>{error}</ErrorText>
         </div>
       )}

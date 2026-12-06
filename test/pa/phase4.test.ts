@@ -6,7 +6,7 @@ import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { hashToken } from "../../src/worker/pa/agents";
 import { SESSION_COOKIE, createSession } from "../../src/worker/pa/session";
-import { ORIGIN, addUser, client, mcpRequest, tokenFor, type ToolResult } from "./helpers";
+import { ORIGIN, addUser, agentDefinition, client, mcpRequest, tokenFor, type ToolResult } from "./helpers";
 
 /* ── Helpers ───────────────────────────────────────────────── */
 
@@ -65,11 +65,12 @@ beforeAll(async () => {
     name: "pa-inbox",
     target: "laptop",
     description: "Turns PA Gmail mail into items",
+    definition_yaml: agentDefinition("Files PA Gmail mail"),
   });
   inboxId = inbox.id;
   inboxToken = inbox.token;
-  drafterToken = (await stevenWeb<{ token: string }>("POST", "/agents", { name: "email-drafter", target: "laptop" })).token;
-  bobDrafterToken = (await bobWeb<{ token: string }>("POST", "/agents", { name: "email-drafter" })).token;
+  drafterToken = (await stevenWeb<{ token: string }>("POST", "/agents", { name: "email-drafter", target: "laptop", definition_yaml: agentDefinition() })).token;
+  bobDrafterToken = (await bobWeb<{ token: string }>("POST", "/agents", { name: "email-drafter", definition_yaml: agentDefinition() })).token;
 });
 
 /* ── Registry and tokens ───────────────────────────────────── */
@@ -93,7 +94,7 @@ describe("Agent registry and tokens", () => {
   it("rejects a bad or duplicate name", async () => {
     const bad = await stevenWeb<{ errors: { field: string }[] }>("POST", "/agents", { name: "PA Inbox!" }, 400);
     expect(bad.errors[0].field).toBe("name");
-    await stevenWeb("POST", "/agents", { name: "pa-inbox" }, 409);
+    await stevenWeb("POST", "/agents", { name: "pa-inbox", definition_yaml: agentDefinition() }, 409);
   });
 
   it("refuses requests without a valid agent token, and OAuth tokens on /agent-mcp", async () => {
@@ -105,7 +106,7 @@ describe("Agent registry and tokens", () => {
   });
 
   it("a new token replaces the old one; revoke cuts access", async () => {
-    const { id, token } = await stevenWeb<{ id: number; token: string }>("POST", "/agents", { name: "req-tidier" });
+    const { id, token } = await stevenWeb<{ id: number; token: string }>("POST", "/agents", { name: "req-tidier", definition_yaml: agentDefinition() });
     expect((await agent(token).request("tools/list")).status).toBe(200);
     const { token: next } = await stevenWeb<{ token: string }>("POST", `/agents/${id}/token`);
     expect((await agent(token).request("tools/list")).status).toBe(401);

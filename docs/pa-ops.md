@@ -9,7 +9,7 @@ Agentlytics connects to no company system. Input is chat plus the PA Gmail (`sch
 | What | Where |
 | --- | --- |
 | D1 database | `agentlytics` (binding `PA_DB`), id `fa0d142a-25f9-4550-8321-9f591f11667f` |
-| Schema + seed | `pa/migrations/0001_init.sql`, `0002_seed.sql`, `0003_outbox.sql` (drafts rebuilt: nullable action_id, status, sent_at, deleted_at), `0004_phase3.sql` (`plan_docs`, `chat_usage`, `users.onboarded_at`), `0005_agents.sql` (agent `last_error`, `created_at`, unique `token_hash`) — wrangler D1 migrations; never edit an applied one |
+| Schema + seed | `pa/migrations/0001_init.sql`, `0002_seed.sql`, `0003_outbox.sql` (drafts rebuilt: nullable action_id, status, sent_at, deleted_at), `0004_phase3.sql` (`plan_docs`, `chat_usage`, `users.onboarded_at`), `0005_agents.sql` (agent `last_error`, `created_at`, unique `token_hash`), `0006_tidy.sql`, `0007_tags.sql`, `0008_agent_template.sql` (`agents.definition_yaml`, `agent_memory`) — wrangler D1 migrations; never edit an applied one |
 | JSON Schemas | `schemas/*.schema.json` |
 | Worker code | `src/worker/pa/` — `tools.ts` (the tool registry, shared by MCP and the chat), `mcp.ts` (MCP server over the registry), `web.ts` (website REST API `/api/pa/*`), `session.ts` (website login + cookie), `chat.ts` (chat assistant), `queries.ts` (reads), `writes.ts` (writes), `validate.ts`, `sensitive.ts` (PII check), `codes.ts`, `outbox.ts` (mailto / .eml builders), `oauth.ts` (OAuth + consent + Google sign-in), `instructions.md` (operating manual) |
 | OAuth storage | KV namespace bound as `OAUTH_KV` (clients, grants, hashed tokens — managed by `@cloudflare/workers-oauth-provider`) |
@@ -149,6 +149,18 @@ Sub agents run in a Docker container on the laptop with the laptop's Claude subs
 7. Done-when: forward an email ("please submit the report by 3pm") to schen0678pa@gmail.com → within 2 minutes an open action appears under the right project, and the email is read + labelled `agentlytics/done`. Also: a mail from another address stays unread; stop the container, forward two mails, start it → both are filed.
 
 Local test: `npm run dev`, `PA_URL=http://host.docker.internal:5173` in `agents/.env`, an agent token from local Settings.
+
+## Agent template (REQ-006 phase 1, FEA-057)
+
+Every agent is defined by exactly seven fields: `role`, `triggers`, `memory`, `inputs`, `outputs`, `boundaries`, `approved_skills` (`schemas/agent.schema.json`, stored in `agents.definition_yaml`). Any other field is refused; `POST /api/pa/agents` requires `definition_yaml`, and `PATCH` validates it and refuses any change to `approved_skills` (approval comes in phase 2). Each agent has one `agent_memory` row (its domain memory, `points: []` to start), created with the agent. `GET /api/pa/agents/:id` returns the definition and memory; Settings → Agents shows them.
+
+Definitions live in `pa/agents/<name>.yaml` (solar-expert, pa-inbox, email-drafter, req-tidier). To create or back-fill one (idempotent; never overwrites an existing definition, issues no token):
+
+```bash
+node scripts/pa-define-agent.mjs pa/agents/solar-expert.yaml --user steven --description "Solar Domain Expert" [--remote]
+```
+
+req-tidier is not registered in production yet: when it is, paste `pa/agents/req-tidier.yaml` into the Add agent form (or run the script, then issue its token in Settings).
 
 ## Backup = D1 Time Travel (point-in-time recovery)
 
